@@ -95,6 +95,7 @@ main{flex:1;position:relative;overflow:hidden}
     </div>
     <div class="mapbtns">
       <button id="locate" aria-label="Follow my location" title="Follow my location"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg></button>
+      <button id="searchBtn" aria-label="Find a place" title="Find a place"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5.5 5.5"/></svg></button>
       <button id="legBtn" aria-label="Legend" title="Legend"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="6" r="2" fill="currentColor"/><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="5" cy="18" r="2" fill="currentColor"/><path d="M10 6h11M10 12h11M10 18h11"/></svg></button>
       <button id="fitall" aria-label="Show everything" title="Show everything"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg></button>
     </div>
@@ -176,6 +177,8 @@ dialog label.opt{display:flex;align-items:flex-start;gap:12px;border:1px solid v
 .opt input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:var(--pri)}
 .opt b{display:block;font-size:16px}
 .opt small{display:block;font-weight:400;color:var(--mute);font-size:14px;line-height:1.35}
+button.res{display:block;width:100%;text-align:start;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;font-size:15px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+button.res small{display:block;font-weight:400;color:var(--mute);font-size:13px}
 .btns{display:flex;gap:8px;flex-wrap:wrap}.btns button{flex:1 1 90px}
 .pri{background:var(--pri)!important;color:#fff;border-color:var(--pri)!important}
 .danger{color:#c62828}
@@ -416,6 +419,55 @@ $('#locate').onclick = () => {
   else if (!fix) toast('Waiting for GPS…');
 };
 map.on('dragstart', () => { follow = false; $('#locate').classList.remove('on'); });
+
+/* ---------- find a place (nothing searched is saved) ---------- */
+const gFound = L.layerGroup().addTo(map);
+async function geocode(q) {
+  const m = q.match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
+  if (m) { const lat = +m[1], lon = +m[2]; if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return [{ name: `${lat}, ${lon}`, sub: 'Coordinates', lat, lon }]; }
+  const get = async (url, ms = 8000) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); try { const r = await fetch(url, { signal: c.signal }); return r.ok ? await r.json() : null; } finally { clearTimeout(t); } };
+  let out = [];
+  try {
+    const j = await get(`https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(q)}&f=json&maxLocations=6&outFields=Type&countryCode=USA`);
+    out = (j && j.candidates || []).filter(c => c.score >= 70 && c.location).map(c => ({ name: c.address, sub: c.attributes && c.attributes.Type || '', lat: c.location.y, lon: c.location.x, box: c.extent ? [[c.extent.ymin, c.extent.xmin], [c.extent.ymax, c.extent.xmax]] : null }));
+  } catch (e) {}
+  if (!out.length) {
+    try {
+      const j = await get(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=us&q=${encodeURIComponent(q)}`);
+      out = (j || []).map(r => ({ name: r.display_name, sub: r.type || '', lat: +r.lat, lon: +r.lon, box: r.boundingbox ? [[+r.boundingbox[0], +r.boundingbox[2]], [+r.boundingbox[1], +r.boundingbox[3]]] : null }));
+    } catch (e) {}
+  }
+  return out.filter(r => isFinite(r.lat) && isFinite(r.lon));
+}
+function goTo(r) {
+  showView('map'); follow = false; $('#locate').classList.remove('on');
+  gFound.clearLayers();
+  L.circleMarker([r.lat, r.lon], { radius: 14, color: '#ff6a13', weight: 4, fill: false, interactive: false }).addTo(gFound);
+  setTimeout(() => { map.invalidateSize(); if (r.box && dist(r.box[0], r.box[1]) > 300) map.fitBounds(r.box, { maxZoom: 16 }); else map.setView([r.lat, r.lon], 16); }, 30);
+  setTimeout(() => gFound.clearLayers(), 120000);
+  toast('Zoom so your land fills the screen, then Data → Save current view offline', 5000);
+}
+$('#searchBtn').onclick = () => {
+  let results = [];
+  const run = async () => {
+    const inp = $('#sheetForm input[name=q]'), box = $('#sres'); if (!inp || !box) return;
+    const q = inp.value.trim(); if (!q) { inp.focus(); return; }
+    box.innerHTML = '<p class="meta">Searching…</p>'; inp.blur();
+    results = await geocode(q);
+    if (!$('#sres')) return;
+    $('#sres').innerHTML = results.length ? results.map((r, i) => `<button class="res" value="go" data-i="${i}">${esc(r.name)}${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</button>`).join('')
+      : `<p class="meta">${navigator.onLine === false ? 'No internet connection. Search needs signal; the map you saved still works.' : 'Nothing found. Try a town or road name, or type coordinates like 39.10, -79.15.'}</p>`;
+  };
+  sheet(`<h2>Find a place</h2>
+    <label>Town, road, address or coordinates<input name="q" type="search" enterkeyhint="search" placeholder="e.g. Petersburg, WV" autocomplete="off"></label>
+    <div id="sres" class="opts"></div>
+    <p class="mute small">Search needs signal and isn't saved anywhere.</p>
+    <div class="btns"><button value="cancel">Close</button><button value="search" class="pri">Search</button></div>`,
+    (v, fd, btn) => { if (v === 'go') { const r = results[+btn.dataset.i]; if (r) goTo(r); return true; } run(); return false; });
+  const inp = $('#sheetForm input[name=q]');
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+  setTimeout(() => inp.focus(), 60);
+};
 
 /* ---------- recording ---------- */
 let rec = null, saveT = 0, tick = null, hiddenAt = 0, wake = null;
