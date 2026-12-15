@@ -1,5 +1,5 @@
 // Trail Log service worker: keeps the app and viewed map tiles available offline.
-const APP = 'trail-log-v3';
+const APP = 'trail-log-v4';
 const SHELL = ['./', './index.html', './leaflet.js', './leaflet.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 const TILE_HOSTS = /(^|\.)basemap\.nationalmap\.gov$|(^|\.)arcgisonline\.com$|(^|\.)wvgis\.wvu\.edu$/;
 const MAX_TILES = 6000;

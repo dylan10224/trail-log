@@ -230,7 +230,7 @@ const kv = {
     try { localStorage.removeItem('tl.' + k); } catch (e) {}
   }
 };
-let db = { trails: [], stops: [], areas: [], settings: { units: 'imperial', minAcc: 25, labels: true, layer: 'topo', shade: false } };
+let db = { trails: [], stops: [], areas: [], settings: { units: 'imperial', minAcc: 25, labels: true, layer: 'topo', shade: false, parcels: false } };
 const save = () => kv.set('db', db);
 
 /* ---------- geo math ---------- */
@@ -283,9 +283,9 @@ const PX = (window.devicePixelRatio || 1) > 1 ? 512 : 256;
 const USGS = 'https://basemap.nationalmap.gov/arcgis/rest/services/', WV = 'https://services.wvgis.wvu.edu/arcgis/rest/services/';
 const xyz = url => (z, x, y) => url.replace('{z}', z).replace('{y}', y).replace('{x}', x);
 /* ArcGIS "export" request for one web-mercator tile: works with any map service, cached or not */
-const exportFn = (svc, fmt) => (z, x, y) => {
+const exportFn = (svc, fmt, extra = '') => (z, x, y) => {
   const s = 40075016.685578488 / 2 ** z, x0 = -20037508.342789244 + x * s, y1 = 20037508.342789244 - y * s;
-  return `${WV}${svc}/MapServer/export?bbox=${x0.toFixed(2)},${(y1 - s).toFixed(2)},${(x0 + s).toFixed(2)},${y1.toFixed(2)}&bboxSR=3857&imageSR=3857&size=${PX},${PX}&format=${fmt}&transparent=${fmt === 'png32'}&f=image`;
+  return `${WV}${svc}/MapServer/export?bbox=${x0.toFixed(2)},${(y1 - s).toFixed(2)},${(x0 + s).toFixed(2)},${y1.toFixed(2)}&bboxSR=3857&imageSR=3857&size=${PX},${PX}&format=${fmt}&transparent=${fmt === 'png32'}${extra}&f=image`;
 };
 const WV_ATT = 'WV GIS Technical Center', USGS_ATT = 'USGS The National Map', ESRI_ATT = 'Imagery © Esri, Maxar, Earthstar Geographics';
 const SHADE_WV = exportFn('Elevation/wv_hillshade_1m_mosaic', 'png32');
@@ -315,10 +315,92 @@ function setLayer(k) {
 }
 $('#mapPick').onclick = () => {
   sheet(`<h2>Map type</h2><div class="opts">${Object.entries(BASES).map(([k, b]) => `<label class="opt"><input type="radio" name="base" value="${k}"${k === curLayer ? ' checked' : ''}><span><b>${b.name}</b><small>${b.desc}</small></span></label>`).join('')}</div>
+    <label class="opt"><input type="checkbox" name="parcels"${db.settings.parcels ? ' checked' : ''}><span><b>Property lines</b><small>County tax-map parcel lines for West Virginia, shown in yellow when you zoom in. Tap a parcel for its acreage and owner of record, or to save it as an area.</small></span></label>
     <label class="opt"><input type="checkbox" name="shade"${db.settings.shade ? ' checked' : ''}><span><b>Add hillshade shading</b><small>Blends LiDAR terrain shading into Topo, Satellite, Leaf-off or Hybrid so ridges and draws stand out. West Virginia only.</small></span></label>
     <div class="btns"><button value="cancel">Cancel</button><button value="save" class="pri">Use this map</button></div>`,
-    (v, fd) => { db.settings.layer = BASES[fd.get('base')] ? fd.get('base') : curLayer; db.settings.shade = fd.get('shade') === 'on'; setLayer(db.settings.layer); save(); return true; });
+    (v, fd) => { db.settings.layer = BASES[fd.get('base')] ? fd.get('base') : curLayer; db.settings.shade = fd.get('shade') === 'on'; db.settings.parcels = fd.get('parcels') === 'on'; setLayer(db.settings.layer); applyParcels(); save(); return true; });
 };
+
+/* ---------- property lines: WV statewide tax parcels ---------- */
+const PARCEL_SVC = WV + 'Planning_Cadastre/WV_Parcels/MapServer';
+map.createPane('parcels'); map.getPane('parcels').style.zIndex = 390;
+const parcelRenderer = L.svg({ pane: 'parcels' });
+const gParcels = L.layerGroup();
+const PARCEL_RASTER = exportFn('Planning_Cadastre/WV_Parcels', 'png32', '&layers=show:0');
+const parcelRaster = new TL('', { fn: PARCEL_RASTER, maxNativeZoom: 18, maxZoom: 20, minZoom: 14, pane: 'parcels', attribution: WV_ATT });
+let parcels = new Map(), parcelMode = 'vector', parcelT = null, parcelSaveT = null, parcelHinted = false, parcelSeq = 0;
+function toLatLngs(g) {
+  const ring = r => r.map(c => [c[1], c[0]]);
+  if (!g) return null;
+  if (g.type === 'Polygon') return g.coordinates.map(ring);
+  if (g.type === 'MultiPolygon') return g.coordinates.map(poly => poly.map(ring));
+  return null;
+}
+function boxOf(ll) { let s = 90, w = 180, n = -90, e = -180; const walk = a => { if (typeof a[0] === 'number') { s = Math.min(s, a[0]); n = Math.max(n, a[0]); w = Math.min(w, a[1]); e = Math.max(e, a[1]); } else a.forEach(walk); }; walk(ll); return [s, w, n, e]; }
+function drawParcels() {
+  gParcels.clearLayers();
+  if (!db.settings.parcels || parcelMode !== 'vector' || map.getZoom() < 13) return;
+  const v = map.getBounds().pad(.3), S = v.getSouth(), W = v.getWest(), N = v.getNorth(), E = v.getEast();
+  let n = 0;
+  for (const p of parcels.values()) {
+    const [s, w, nn, e] = p.b; if (nn < S || s > N || e < W || w > E) continue;
+    if (++n > 1500) break;
+    L.polygon(p.g, { renderer: parcelRenderer, pane: 'parcels', color: '#000', opacity: .35, weight: 4.5, fill: false, interactive: false }).addTo(gParcels);
+    L.polygon(p.g, { renderer: parcelRenderer, pane: 'parcels', color: '#ffe14d', opacity: .95, weight: 2.2, fill: true, fillOpacity: 0 }).on('click', () => { if (!drawing) parcelSheet(p); }).addTo(gParcels);
+  }
+}
+async function loadParcels() {
+  if (!db.settings.parcels || parcelMode !== 'vector' || map.getZoom() < 14 || navigator.onLine === false) return;
+  const b = map.getBounds().pad(.15), seq = ++parcelSeq;
+  const url = `${PARCEL_SVC}/0/query?where=1%3D1&geometry=${b.getWest().toFixed(6)},${b.getSouth().toFixed(6)},${b.getEast().toFixed(6)},${b.getNorth().toFixed(6)}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=OBJECTID,CleanParcelID,CALC_ACRE,FullOwnerName,FullLegalDescription&returnGeometry=true&outSR=4326&geometryPrecision=6&resultRecordCount=1500&f=geojson`;
+  let j;
+  try {
+    const c = new AbortController(), t = setTimeout(() => c.abort(), 20000);
+    const r = await fetch(url, { signal: c.signal }); clearTimeout(t); j = await r.json();
+  } catch (e) {
+    // The server refused the browser (or no signal): fall back to drawn map images of the lines.
+    if (e && e.name === 'TypeError' && !parcels.size) { parcelMode = 'raster'; applyParcels(); }
+    return;
+  }
+  if (!j || !Array.isArray(j.features)) return;
+  for (const f of j.features) {
+    const pr = f.properties || {}, id = pr.OBJECTID != null ? pr.OBJECTID : f.id, g = toLatLngs(f.geometry);
+    if (id == null || !g) continue;
+    parcels.delete(id);
+    parcels.set(id, { id, g, b: boxOf(g), pid: String(pr.CleanParcelID || ''), acre: +pr.CALC_ACRE || null, owner: String(pr.FullOwnerName || ''), legal: String(pr.FullLegalDescription || '') });
+  }
+  while (parcels.size > 4000) parcels.delete(parcels.keys().next().value);
+  if (seq === parcelSeq) drawParcels();
+  clearTimeout(parcelSaveT); parcelSaveT = setTimeout(() => kv.set('parcels', [...parcels.values()]), 1500);
+}
+function applyParcels() {
+  const on = !!db.settings.parcels;
+  if (on && parcelMode === 'vector') { if (!map.hasLayer(gParcels)) gParcels.addTo(map); drawParcels(); loadParcels(); } else map.removeLayer(gParcels);
+  if (on && parcelMode === 'raster') { if (!map.hasLayer(parcelRaster)) parcelRaster.addTo(map); } else map.removeLayer(parcelRaster);
+  if (on && map.getZoom() < 14 && !parcelHinted) { parcelHinted = true; toast('Zoom in closer to see property lines', 3500); }
+}
+map.on('moveend', () => {
+  if (!db.settings.parcels) return;
+  drawParcels(); clearTimeout(parcelT); parcelT = setTimeout(loadParcels, 450);
+  if (map.getZoom() < 14 && !parcelHinted) { parcelHinted = true; toast('Zoom in closer to see property lines', 3500); }
+});
+function parcelSheet(p) {
+  const ac = p.acre != null ? (imp() ? p.acre.toFixed(p.acre < 10 ? 2 : 1) + ' acres' : (p.acre * .404686).toFixed(2) + ' ha') : '';
+  sheet(`<h2>Parcel</h2>
+    <p class="mute">${p.pid ? 'Tax parcel ' + esc(p.pid) : 'Tax parcel'}${ac ? ' · ' + ac : ''}</p>
+    ${p.owner ? `<p><b>Owner of record:</b> ${esc(p.owner)}</p>` : ''}
+    ${p.legal ? `<p class="small">${esc(p.legal)}</p>` : ''}
+    <p class="mute small">From county tax maps (WV Property Tax Division). Good for getting around, but it isn't a survey; lines can be off, sometimes by a lot in steep woods. Your deed, plat or a surveyor's pins are the real boundary.</p>
+    <div class="btns"><button value="cancel">Close</button><button value="area" class="pri">Save as an area</button></div>`,
+    v => {
+      if (v !== 'area') return true;
+      const polys = typeof p.g[0][0][0] === 'number' ? [p.g] : p.g;
+      let best = polys[0][0], bestA = 0; polys.forEach(pl => { const a = areaM2(pl[0]); if (a > bestA) { bestA = a; best = pl[0]; } });
+      const ring = best.slice(); if (ring.length > 1 && dist(ring[0], ring[ring.length - 1]) < .5) ring.pop();
+      setTimeout(() => areaSheet({ id: uid(), name: p.legal ? p.legal.slice(0, 60) : 'Property', color: '#ffe14d', notes: p.pid ? 'Tax parcel ' + p.pid : '', ring: ring.map(c => [+c[0].toFixed(6), +c[1].toFixed(6)]), t: Date.now() }, true), 50);
+      return true;
+    });
+}
 
 const gAreas = L.layerGroup().addTo(map), gTrails = L.layerGroup().addTo(map), gRec = L.layerGroup().addTo(map), gStops = L.layerGroup().addTo(map), gMe = L.layerGroup().addTo(map);
 const recCase = L.polyline([], { color: '#000', opacity: .45, weight: 9, interactive: false }).addTo(gRec);
@@ -877,8 +959,9 @@ async function saveOffline() {
   const keys = curLayer === 'sat' ? ['leafoff', 'topo'] : [curLayer];
   const parts = keys.flatMap(k => BASES[k].parts.filter(p => !p.noSave));
   if (shadeOn()) parts.push({ fn: SHADE_WV, nz: 18 });
+  if (db.settings.parcels && parcelMode === 'raster') parts.push({ fn: PARCEL_RASTER, nz: 18, z0: 14 });
   const b = map.getBounds(), z0 = Math.max(10, map.getZoom() - 4), urls = [];
-  for (const part of parts) for (let z = z0; z <= part.nz; z++) {
+  for (const part of parts) for (let z = Math.max(z0, part.z0 || 0); z <= part.nz; z++) {
     const x1 = lon2x(b.getWest(), z), x2 = lon2x(b.getEast(), z), y1 = lat2y(b.getNorth(), z), y2 = lat2y(b.getSouth(), z);
     for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) urls.push(part.fn(z, x, y));
   }
@@ -889,7 +972,7 @@ async function saveOffline() {
   const q = urls.slice();
   await Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const u = q.shift(); try { await fetch(u, { mode: 'no-cors' }); } catch (e) { fail++; } done++; if (done % 10 === 0) step(); } }));
   offBusy = false; step();
-  const inf = $('#offInfo'); if (inf) inf.textContent = fail ? `Saved ${done - fail} tiles; ${fail} failed (check signal and try again).` : `Saved ${done.toLocaleString()} tiles for this view (${keys.map(k => BASES[k].name).join(' + ')}${shadeOn() ? ' + shading' : ''}).`;
+  const inf = $('#offInfo'); if (inf) inf.textContent = fail ? `Saved ${done - fail} tiles; ${fail} failed (check signal and try again).` : `Saved ${done.toLocaleString()} tiles for this view (${keys.map(k => BASES[k].name).join(' + ')}${shadeOn() ? ' + shading' : ''}).${db.settings.parcels && parcelMode === 'vector' ? ` Property lines you've viewed (${parcels.size.toLocaleString()} parcels) are kept too.` : ''}`;
   tileInfo(true);
 }
 async function tileInfo(keep) { try { const c = await caches.open('tiles'); const n = (await c.keys()).length; const inf = $('#offInfo'); if (inf && !keep && !offBusy) inf.textContent = n ? `${n.toLocaleString()} map tiles saved on this phone.` : 'No map tiles saved yet.'; } catch (e) {} }
@@ -899,8 +982,9 @@ async function clearTiles() { try { await caches.delete('tiles'); toast('Saved m
 (async () => {
   await kv.open();
   const saved = await kv.get('db');
-  if (saved && saved.trails) { db = saved; db.settings = Object.assign({ units: 'imperial', minAcc: 25, labels: true, layer: 'topo', shade: false }, saved.settings || {}); }
+  if (saved && saved.trails) { db = saved; db.settings = Object.assign({ units: 'imperial', minAcc: 25, labels: true, layer: 'topo', shade: false, parcels: false }, saved.settings || {}); }
   setLayer(db.settings.layer);
+  try { const pc = await kv.get('parcels'); if (Array.isArray(pc)) pc.forEach(p => { if (p && p.id != null && p.g && p.b) parcels.set(p.id, p); }); } catch (e) {}
   const r = await kv.get('rec');
   if (r && Array.isArray(r.pts)) {
     rec = r;
@@ -909,6 +993,7 @@ async function clearTiles() { try { await caches.delete('tiles'); toast('Saved m
   }
   drawData(); drawRec(); renderAll(); recUI();
   const b = allBounds(); if (b.isValid()) map.fitBounds(b, { padding: [40, 40], maxZoom: 17 });
+  applyParcels();
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   try { if (navigator.permissions) { const p = await navigator.permissions.query({ name: 'geolocation' }); if (p.state === 'granted') startGPS(); } } catch (e) {}
