@@ -77,21 +77,28 @@ main{flex:1;position:relative;overflow:hidden}
 .leaflet-tooltip.lbl{background:rgba(12,22,17,.8);color:#fff;border:0;box-shadow:none;font:600 12px/1.25 system-ui,-apple-system,sans-serif;padding:3px 7px;border-radius:6px}
 .leaflet-tooltip.lbl::before{display:none}
 .leaflet-container{font-family:inherit}
+.pick{display:flex;align-items:center;gap:8px;border:0;border-radius:10px;background:var(--card);color:var(--ink);box-shadow:0 2px 10px rgba(0,0,0,.28);padding:8px 14px;min-height:44px;font-size:15px;font-weight:700}
+.legend{position:absolute;top:62px;left:max(10px,env(safe-area-inset-left));z-index:550;width:min(260px,calc(100% - 80px));max-height:calc(100% - 80px);overflow-y:auto;background:var(--card);border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.3);padding:6px 10px}
+.legend h4{margin:8px 0 2px;font-size:12px;color:var(--mute)}
+.legend label{display:flex;align-items:center;gap:8px;min-height:40px;font-size:14px;font-weight:600}
+.legend label span{flex:1;overflow-wrap:anywhere;line-height:1.2}
+.legend label em{font-style:normal;font-weight:500;color:var(--mute);font-size:12px;white-space:nowrap}
+.legend input{width:20px;height:20px;flex:none;accent-color:var(--pri)}
+.legend .dot{width:14px;height:14px}
+.legend p{margin:8px 0;font-size:13px;color:var(--mute)}
 </style>
 <main>
   <section id="v-map" class="view on">
     <div id="map"></div>
     <div class="mapctl">
-      <div class="seg" id="lyr">
-        <button data-l="topo" class="on">Topo</button>
-        <button data-l="sat">Satellite</button>
-        <button data-l="hybrid">Hybrid</button>
-      </div>
+      <button class="pick" id="mapPick" aria-label="Choose map type"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 8l10 5 10-5-10-5zM2 13l10 5 10-5M2 17.5l10 5 10-5"/></svg><span id="mapName">Topo</span></button>
     </div>
     <div class="mapbtns">
       <button id="locate" aria-label="Follow my location" title="Follow my location"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg></button>
+      <button id="legBtn" aria-label="Legend" title="Legend"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="6" r="2" fill="currentColor"/><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="5" cy="18" r="2" fill="currentColor"/><path d="M10 6h11M10 12h11M10 18h11"/></svg></button>
       <button id="fitall" aria-label="Show everything" title="Show everything"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg></button>
     </div>
+    <div id="legend" class="legend" hidden></div>
     <div id="drawbar" class="drawbar" hidden>
       <div>Tap the map to place each corner</div>
       <div id="drawinfo" class="hint"></div>
@@ -164,6 +171,11 @@ legend{font-size:14px;font-weight:600;color:var(--mute);padding:0;margin-bottom:
 .kinds{display:flex;gap:8px}
 .kinds label{flex:1;display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink);font-size:15px}
 .kinds input{width:auto}
+.opts{display:grid;gap:8px}
+dialog label.opt{display:flex;align-items:flex-start;gap:12px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;color:var(--ink);font-size:16px}
+.opt input{width:20px;height:20px;margin:2px 0 0;flex:none;accent-color:var(--pri)}
+.opt b{display:block;font-size:16px}
+.opt small{display:block;font-weight:400;color:var(--mute);font-size:14px;line-height:1.35}
 .btns{display:flex;gap:8px;flex-wrap:wrap}.btns button{flex:1 1 90px}
 .pri{background:var(--pri)!important;color:#fff;border-color:var(--pri)!important}
 .danger{color:#c62828}
@@ -185,7 +197,8 @@ const hexOk = c => /^#[0-9a-f]{6}$/i.test(c || '');
 let toastT;
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
 
-const COLORS = [['Orange','#ff6a13'],['Yellow','#ffd60a'],['Blue','#2f80ed'],['Red','#e5383b'],['Purple','#9b5de5'],['Teal','#00c2c7'],['Pink','#ff4fa3'],['White','#ffffff']];
+const COLORS = [['Orange','#ff6a13'],['Yellow','#ffd60a'],['Blue','#2f80ed'],['Red','#e5383b'],['Purple','#9b5de5'],['Teal','#00c2c7'],['Pink','#ff4fa3'],['Lime','#8bd346'],['Brown','#a0522d'],['Navy','#1e3a8a'],['Black','#111111'],['White','#ffffff']];
+const nextColor = list => { const used = new Set(list.map(x => x.color)); const free = COLORS.find(c => !used.has(c[1])); return (free || COLORS[list.length % COLORS.length])[1]; };
 const CATS = {
   stop:['Stop','#ff6a13'], cabin:['Cabin / building','#c0392b'], camp:['Camp / fire ring','#e67e22'],
   stand:['Tree stand','#8b5a2b'], blind:['Blind','#6b7d3a'], plot:['Food plot / field','#27ae60'],
@@ -214,7 +227,7 @@ const kv = {
     try { localStorage.removeItem('tl.' + k); } catch (e) {}
   }
 };
-let db = { trails: [], stops: [], areas: [], settings: { units: 'imperial', minAcc: 25, labels: true, layer: 'topo' } };
+let db = { trails: [], stops: [], areas: [], settings: { units: 'imperial', minAcc: 25, labels: true, layer: 'topo', shade: false } };
 const save = () => kv.set('db', db);
 
 /* ---------- geo math ---------- */
@@ -262,18 +275,47 @@ function profSVG(prof, color) {
 
 /* ---------- map ---------- */
 const map = L.map('map', { zoomControl: false, attributionControl: true, maxZoom: 20 }).setView([39, -96], 4);
-const LAYERS = {
-  topo: L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 20, attribution: 'USGS The National Map' }),
-  sat: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 19, maxZoom: 20, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' }),
-  hybrid: L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryTopo/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 20, attribution: 'USGS The National Map' })
+const TL = L.TileLayer.extend({ getTileUrl(c) { return this.options.fn(c.z, c.x, c.y); } });
+const PX = (window.devicePixelRatio || 1) > 1 ? 512 : 256;
+const USGS = 'https://basemap.nationalmap.gov/arcgis/rest/services/', WV = 'https://services.wvgis.wvu.edu/arcgis/rest/services/';
+const xyz = url => (z, x, y) => url.replace('{z}', z).replace('{y}', y).replace('{x}', x);
+/* ArcGIS "export" request for one web-mercator tile: works with any map service, cached or not */
+const exportFn = (svc, fmt) => (z, x, y) => {
+  const s = 40075016.685578488 / 2 ** z, x0 = -20037508.342789244 + x * s, y1 = 20037508.342789244 - y * s;
+  return `${WV}${svc}/MapServer/export?bbox=${x0.toFixed(2)},${(y1 - s).toFixed(2)},${(x0 + s).toFixed(2)},${y1.toFixed(2)}&bboxSR=3857&imageSR=3857&size=${PX},${PX}&format=${fmt}&transparent=${fmt === 'png32'}&f=image`;
 };
+const WV_ATT = 'WV GIS Technical Center', USGS_ATT = 'USGS The National Map', ESRI_ATT = 'Imagery © Esri, Maxar, Earthstar Geographics';
+const SHADE_WV = exportFn('Elevation/wv_hillshade_1m_mosaic', 'png32');
+const RELIEF = xyz(USGS + 'USGSShadedReliefOnly/MapServer/tile/{z}/{y}/{x}');
+const ESRI = xyz('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}');
+const BASES = {
+  topo:    { name: 'Topo', desc: 'USGS topo map: contour lines, streams, roads.', parts: [{ fn: xyz(USGS + 'USGSTopo/MapServer/tile/{z}/{y}/{x}'), nz: 16, att: USGS_ATT }] },
+  terrain: { name: 'WV terrain', desc: 'Shaded relief with 10–20 ft contours, streams and buildings. West Virginia only.', parts: [{ fn: RELIEF, nz: 16, att: USGS_ATT }, { fn: exportFn('Imagery_BaseMaps_EarthCover/wv_basemap_WVGISTC_3D_elevation_contours', 'png32'), nz: 18, att: WV_ATT }] },
+  shade:   { name: 'Hillshade', desc: 'Bare-earth LiDAR hillshade (1 m). Shows old roads, benches, draws and hollows under the trees. West Virginia; USGS relief elsewhere.', parts: [{ fn: RELIEF, nz: 16, att: USGS_ATT }, { fn: SHADE_WV, nz: 18, att: WV_ATT }] },
+  leafoff: { name: 'Leaf-off satellite', desc: 'Winter aerial photos with the leaves down (WV statewide, 2010–2018). West Virginia only.', parts: [{ fn: ESRI, nz: 12, att: ESRI_ATT, noSave: true }, { fn: exportFn('Imagery_BaseMaps_EarthCover/wv_imagery_WVGISTC_leaf_off_mosaic', 'png32'), nz: 18, att: WV_ATT }] },
+  sat:     { name: 'Satellite', desc: 'Recent, sharp imagery, usually taken with leaves on.', parts: [{ fn: ESRI, nz: 19, att: ESRI_ATT, noSave: true }] },
+  hybrid:  { name: 'Hybrid', desc: 'USGS aerial imagery with topo lines and labels on top.', parts: [{ fn: xyz(USGS + 'USGSImageryTopo/MapServer/tile/{z}/{y}/{x}'), nz: 16, att: USGS_ATT }] }
+};
+const mk = part => new TL('', { fn: part.fn, maxNativeZoom: part.nz, maxZoom: 20, attribution: part.att });
+const built = {};
+const baseLayer = k => built[k] || (built[k] = L.layerGroup(BASES[k].parts.map(mk)));
+map.createPane('shade'); Object.assign(map.getPane('shade').style, { zIndex: 250, mixBlendMode: 'multiply', pointerEvents: 'none' });
+const shadeOverlay = new TL('', { fn: SHADE_WV, maxNativeZoom: 18, maxZoom: 20, pane: 'shade', opacity: .55, attribution: WV_ATT });
 let curLayer = 'topo';
+const shadeOn = () => db.settings.shade && curLayer !== 'shade' && curLayer !== 'terrain';
 function setLayer(k) {
-  if (!LAYERS[k]) k = 'topo';
-  Object.values(LAYERS).forEach(l => map.removeLayer(l)); LAYERS[k].addTo(map); curLayer = k;
-  document.querySelectorAll('#lyr button').forEach(b => b.classList.toggle('on', b.dataset.l === k));
+  if (!BASES[k]) k = 'topo';
+  Object.keys(built).forEach(b => map.removeLayer(built[b])); baseLayer(k).addTo(map); curLayer = k;
+  $('#mapName').textContent = BASES[k].name;
+  const sh = shadeOn();
+  if (sh && !map.hasLayer(shadeOverlay)) shadeOverlay.addTo(map); else if (!sh && map.hasLayer(shadeOverlay)) map.removeLayer(shadeOverlay);
 }
-$('#lyr').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; setLayer(b.dataset.l); db.settings.layer = b.dataset.l; save(); });
+$('#mapPick').onclick = () => {
+  sheet(`<h2>Map type</h2><div class="opts">${Object.entries(BASES).map(([k, b]) => `<label class="opt"><input type="radio" name="base" value="${k}"${k === curLayer ? ' checked' : ''}><span><b>${b.name}</b><small>${b.desc}</small></span></label>`).join('')}</div>
+    <label class="opt"><input type="checkbox" name="shade"${db.settings.shade ? ' checked' : ''}><span><b>Add hillshade shading</b><small>Blends LiDAR terrain shading into Topo, Satellite, Leaf-off or Hybrid so ridges and draws stand out. West Virginia only.</small></span></label>
+    <div class="btns"><button value="cancel">Cancel</button><button value="save" class="pri">Use this map</button></div>`,
+    (v, fd) => { db.settings.layer = BASES[fd.get('base')] ? fd.get('base') : curLayer; db.settings.shade = fd.get('shade') === 'on'; setLayer(db.settings.layer); save(); return true; });
+};
 
 const gAreas = L.layerGroup().addTo(map), gTrails = L.layerGroup().addTo(map), gRec = L.layerGroup().addTo(map), gStops = L.layerGroup().addTo(map), gMe = L.layerGroup().addTo(map);
 const recCase = L.polyline([], { color: '#000', opacity: .45, weight: 9, interactive: false }).addTo(gRec);
@@ -293,11 +335,13 @@ function drawData() {
   gTrails.clearLayers(); gStops.clearLayers(); gAreas.clearLayers();
   const lbl = db.settings.labels;
   for (const a of db.areas) {
+    if (a.hidden) continue;
     const p = L.polygon(a.ring, { color: a.color, weight: 3, fillColor: a.color, fillOpacity: .16 }).addTo(gAreas);
     p.on('click', () => { if (!drawing) editArea(a.id); });
     if (lbl) labelAt(p.getBounds().getCenter(), a.name, gAreas, { direction: 'center', offset: [0, 0] });
   }
   for (const t of db.trails) {
+    if (t.hidden) continue;
     const segs = segsOf(t.pts);
     L.polyline(segs, { color: '#000', opacity: .45, weight: 9, interactive: false }).addTo(gTrails);
     const l = L.polyline(segs, { color: t.color, weight: 5 }).addTo(gTrails);
@@ -310,7 +354,24 @@ function drawData() {
     m.on('click', () => { if (!drawing) editStop(s.id); });
     if (lbl) m.bindTooltip(esc(s.name), { permanent: true, direction: 'right', offset: [10, 0], className: 'lbl' });
   }
+  renderLegend();
 }
+/* legend: every trail and area with its color, name and length; tick to show or hide */
+function renderLegend() {
+  const el = $('#legend'); if (!el || el.hidden) return;
+  const ts = [...db.trails].sort((a, b) => a.name.localeCompare(b.name)), as = [...db.areas].sort((a, b) => a.name.localeCompare(b.name));
+  const row = (kind, x, extra) => `<label><input type="checkbox" data-leg="${kind}" data-id="${x.id}"${x.hidden ? '' : ' checked'}><i class="dot" style="background:${x.color}"></i><span>${esc(x.name)}</span><em>${extra}</em></label>`;
+  el.innerHTML = (ts.length ? `<h4>Trails · ${fD(ts.reduce((s, t) => s + st(t).d, 0))}</h4>` + ts.map(t => row('t', t, fD(st(t).d))).join('') : '') +
+    (as.length ? `<h4>Areas</h4>` + as.map(a => row('a', a, fAc(areaM2(a.ring)))).join('') : '') +
+    (db.stops.length ? `<h4>Stops</h4><p>${db.stops.length} marked</p>` : '') +
+    (!ts.length && !as.length ? '<p>Nothing saved yet. Record a trail and it will show up here with its color.</p>' : '');
+}
+$('#legBtn').onclick = () => { const el = $('#legend'); el.hidden = !el.hidden; $('#legBtn').classList.toggle('on', !el.hidden); renderLegend(); };
+$('#legend').addEventListener('change', e => {
+  const c = e.target.closest('[data-leg]'); if (!c) return;
+  const x = (c.dataset.leg === 't' ? db.trails : db.areas).find(y => y.id === c.dataset.id); if (!x) return;
+  x.hidden = !c.checked; save(); drawData();
+});
 function allBounds() {
   const b = L.latLngBounds([]);
   db.trails.forEach(t => t.pts.forEach(p => b.extend([p[0], p[1]])));
@@ -393,13 +454,13 @@ function recUI() {
   clearInterval(tick); if (on && !rec.paused) tick = setInterval(updStats, 1000);
   updStats();
 }
-function startRec() {
+function startRec(quiet) {
   startGPS();
   const now = Date.now();
   rec = { id: uid(), start: now, runStart: now, acc: 0, paused: false, pts: [], newSeg: false };
   follow = true; $('#locate').classList.add('on'); if (fix) map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 17));
   wakeOn(); persistRec(true); recUI(); drawRec();
-  toast(fix ? 'Recording started' : 'Recording — waiting for GPS…');
+  if (!quiet) toast(fix ? 'Recording started' : 'Recording — waiting for GPS…');
   if (fix) addPoint();
 }
 function pauseRec() { if (!rec || rec.paused) return; rec.acc += Date.now() - rec.runStart; rec.paused = true; wakeOff(); persistRec(true); recUI(); }
@@ -422,16 +483,19 @@ function finishRec() {
     <p class="mute">${fD(s.d)} · ${fT(elapsed())} · climb ${fA(s.gain)} · ${rec.pts.length} points</p>
     <label>Name<input name="name" value="${esc('Trail ' + n)}" maxlength="80" autocomplete="off"></label>
     <fieldset><legend>Save as</legend><div class="kinds"><label><input type="radio" name="kind" value="trail" checked> Trail</label><label><input type="radio" name="kind" value="area"> Area boundary</label></div></fieldset>
-    ${colorPick(COLORS[db.trails.length % COLORS.length][1])}
+    ${colorPick(nextColor(db.trails))}
     <label>Notes<textarea name="notes" rows="2" placeholder="Condition, blazes, where it connects…"></textarea></label>
-    <div class="btns"><button value="discard" class="danger">Discard</button><button value="cancel">Keep going</button><button value="save" class="pri">Save</button></div>`,
+    <div class="btns"><button value="discard" class="danger">Discard</button><button value="cancel">Keep going</button></div>
+    <div class="btns"><button value="next">Save &amp; start next trail</button><button value="save" class="pri">Save &amp; stop</button></div>`,
     (v, fd, btn) => {
       if (v === 'discard') { if (!btn.dataset.ok) { btn.dataset.ok = 1; btn.textContent = 'Tap again'; return false; } discardRec(); return true; }
       const name = (fd.get('name') || '').trim() || 'Trail ' + n, color = hexOk(fd.get('color')) ? fd.get('color') : '#ff6a13', notes = fd.get('notes') || '';
       if (fd.get('kind') === 'area') db.areas.push({ id: uid(), name, color, notes, ring: rec.pts.map(p => [p[0], p[1]]), t: rec.start });
       else db.trails.push({ id: rec.id, name, color, notes, start: rec.start, dur: Math.round(elapsed()), pts: rec.pts });
       rec = null; kv.del('rec'); save(); drawRec(); recUI(); drawData(); renderAll();
-      toast('Saved “' + name + '”'); return true;
+      if (v === 'next') { startRec(true); toast('Saved “' + name + '” — now recording the next trail', 3500); }
+      else toast('Saved “' + name + '”');
+      return true;
     }, resume);
 }
 function discardRec() { rec = null; kv.del('rec'); wakeOff(); drawRec(); recUI(); toast('Discarded'); }
@@ -515,7 +579,7 @@ $('#drawUndo').onclick = () => { if (drawing) { drawing.pts.pop(); updDraw(); } 
 $('#drawCancel').onclick = endDraw;
 $('#drawDone').onclick = () => {
   if (!drawing || drawing.pts.length < 3) { toast('Tap at least 3 corners'); return; }
-  const a = { id: uid(), name: '', color: COLORS[db.areas.length % COLORS.length][1], notes: '', ring: drawing.pts.slice(), t: Date.now() };
+  const a = { id: uid(), name: '', color: nextColor(db.areas), notes: '', ring: drawing.pts.slice(), t: Date.now() };
   endDraw(); areaSheet(a, true);
 };
 function areaSheet(a, isNew) {
@@ -558,6 +622,7 @@ function editTrail(id) {
 }
 function showOnMap(lls, z) { showView('map'); follow = false; $('#locate').classList.remove('on'); const b = L.latLngBounds(lls); setTimeout(() => { map.invalidateSize(); lls.length === 1 ? map.setView(lls[0], z || 18) : map.fitBounds(b, { padding: [50, 50], maxZoom: 18 }); }, 30); }
 function showTrail(t) {
+  if (t.hidden) { t.hidden = false; save(); drawData(); }
   showOnMap(t.pts.map(p => [p[0], p[1]]));
   const hl = L.polyline(segsOf(t.pts), { color: '#fff', weight: 14, opacity: .7, interactive: false }).addTo(map);
   setTimeout(() => map.removeLayer(hl), 2500);
@@ -587,7 +652,7 @@ function renderTrails() {
   const tot = ts.reduce((s, t) => s + st(t).d, 0);
   $('#v-trails').innerHTML = `<div class="lhead"><h2>Trails</h2><span class="mute">${ts.length} saved · ${fD(tot)} total</span></div>` +
     (ts.length ? ts.map(t => { const s = st(t); return `<article class="card">
-      <div class="ct"><i class="dot" style="background:${t.color}"></i><h3>${esc(t.name)}</h3></div>
+      <div class="ct"><i class="dot" style="background:${t.color}"></i><h3>${esc(t.name)}</h3>${t.hidden ? '<span class="chip">Hidden</span>' : ''}</div>
       <p class="meta">${fD(s.d)} · ${fT(t.dur || 0)} · ↑ ${fA(s.gain)} ↓ ${fA(s.loss)}<br>${fDate(t.start)} · elevation ${fA(s.min)} to ${fA(s.max)}</p>
       ${t.notes ? `<p class="notes">${esc(t.notes)}</p>` : ''}${profSVG(s.prof, t.color)}
       <div class="acts"><button data-a="tshow" data-id="${t.id}">Map</button><button data-a="tedit" data-id="${t.id}">Edit</button><button data-a="tgpx" data-id="${t.id}">GPX</button></div></article>`; }).join('')
@@ -624,7 +689,7 @@ function renderData() {
     <div class="row"><span>Name labels on map</span><div class="seg flat">${segBtn('labels', 1, lbl ? 1 : 0, 'On')}${segBtn('labels', 0, lbl ? 1 : 0, 'Off')}</div></div>
   </article>
   <article class="card"><h3 class="sec">Offline map</h3>
-    <p class="small">No signal out there? While you have service, zoom the map to your property, then save it. Topo and Hybrid maps save for offline use; satellite keeps whatever you've already viewed.</p>
+    <p class="small">No signal out there? While you have service, pick a map type, zoom to your property so it fills the screen, then save it. Repeat for each map type you want out there. Every map type except Satellite saves fully (Satellite saves Leaf-off and Topo instead); Satellite keeps only what you've already looked at.</p>
     <div class="acts"><button data-a="offline">Save current view offline</button><button data-a="clrtiles">Clear saved map</button></div>
     <div class="bar-meter" id="offBar" hidden><i></i></div><p class="meta" id="offInfo"></p>
   </article>
@@ -739,10 +804,10 @@ async function importFile(file) {
         const segs = tr.localName === 'rte' ? [tr] : [...tr.children].filter(x => x.localName === 'trkseg');
         const raw = []; segs.forEach((sg, si) => [...sg.children].filter(x => x.localName === 'trkpt' || x.localName === 'rtept').forEach((p, pi) => { const e = parseFloat(kid(p, 'ele')); raw.push([+p.getAttribute('lat'), +p.getAttribute('lon'), isFinite(e) ? e : null, Date.parse(kid(p, 'time')) || 0, si && !pi ? 1 : 0]); }));
         const good = raw.filter(p => isFinite(p[0]) && isFinite(p[1])); if (good.length < 2) return;
-        if (isArea) { const ring = good.map(p => [p[0], p[1]]); if (dist(ring[0], ring[ring.length - 1]) < 1) ring.pop(); db.areas.push({ id: uid(), name, color: COLORS[db.areas.length % COLORS.length][1], notes: kid(tr, 'desc'), ring, t: Date.now() }); na++; return; }
+        if (isArea) { const ring = good.map(p => [p[0], p[1]]); if (dist(ring[0], ring[ring.length - 1]) < 1) ring.pop(); db.areas.push({ id: uid(), name, color: nextColor(db.areas), notes: kid(tr, 'desc'), ring, t: Date.now() }); na++; return; }
         const t0 = good.find(p => p[3])?.[3] || Date.now();
         const pts = good.map(p => [+p[0].toFixed(6), +p[1].toFixed(6), p[2] != null ? Math.round(p[2] * 10) / 10 : null, p[3] ? Math.round((p[3] - t0) / 1000) : 0, p[4]]);
-        db.trails.push({ id: uid(), name, color: COLORS[db.trails.length % COLORS.length][1], notes: kid(tr, 'desc'), start: t0, dur: Math.max(0, pts[pts.length - 1][3]), pts }); nt++;
+        db.trails.push({ id: uid(), name, color: nextColor(db.trails), notes: kid(tr, 'desc'), start: t0, dur: Math.max(0, pts[pts.length - 1][3]), pts }); nt++;
       });
     }
     await save(); drawData(); renderAll(); renderData();
@@ -757,11 +822,13 @@ let offBusy = false;
 async function saveOffline() {
   if (offBusy) return;
   if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) { toast('Offline maps need the app opened from its web address (https), then reloaded once.', 4500); return; }
-  const keys = curLayer === 'sat' ? ['topo', 'hybrid'] : [curLayer];
-  const b = map.getBounds(), z0 = Math.max(10, Math.min(16, map.getZoom() - 4)), urls = [];
-  for (const k of keys) for (let z = z0; z <= 16; z++) {
+  const keys = curLayer === 'sat' ? ['leafoff', 'topo'] : [curLayer];
+  const parts = keys.flatMap(k => BASES[k].parts.filter(p => !p.noSave));
+  if (shadeOn()) parts.push({ fn: SHADE_WV, nz: 18 });
+  const b = map.getBounds(), z0 = Math.max(10, map.getZoom() - 4), urls = [];
+  for (const part of parts) for (let z = z0; z <= part.nz; z++) {
     const x1 = lon2x(b.getWest(), z), x2 = lon2x(b.getEast(), z), y1 = lat2y(b.getNorth(), z), y2 = lat2y(b.getSouth(), z);
-    for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) urls.push(LAYERS[k]._url.replace('{z}', z).replace('{y}', y).replace('{x}', x));
+    for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) urls.push(part.fn(z, x, y));
   }
   if (urls.length > 4000) { toast(`That's ${urls.length.toLocaleString()} map tiles — zoom in closer to your property first.`, 4500); return; }
   offBusy = true; const bar = $('#offBar'), info = $('#offInfo'); let done = 0, fail = 0;
@@ -770,7 +837,7 @@ async function saveOffline() {
   const q = urls.slice();
   await Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const u = q.shift(); try { await fetch(u, { mode: 'no-cors' }); } catch (e) { fail++; } done++; if (done % 10 === 0) step(); } }));
   offBusy = false; step();
-  const inf = $('#offInfo'); if (inf) inf.textContent = fail ? `Saved ${done - fail} tiles; ${fail} failed (check signal and try again).` : `Saved ${done.toLocaleString()} tiles for this view (${keys.map(k => k === 'topo' ? 'Topo' : 'Hybrid').join(' + ')}).`;
+  const inf = $('#offInfo'); if (inf) inf.textContent = fail ? `Saved ${done - fail} tiles; ${fail} failed (check signal and try again).` : `Saved ${done.toLocaleString()} tiles for this view (${keys.map(k => BASES[k].name).join(' + ')}${shadeOn() ? ' + shading' : ''}).`;
   tileInfo(true);
 }
 async function tileInfo(keep) { try { const c = await caches.open('tiles'); const n = (await c.keys()).length; const inf = $('#offInfo'); if (inf && !keep && !offBusy) inf.textContent = n ? `${n.toLocaleString()} map tiles saved on this phone.` : 'No map tiles saved yet.'; } catch (e) {} }
@@ -780,7 +847,7 @@ async function clearTiles() { try { await caches.delete('tiles'); toast('Saved m
 (async () => {
   await kv.open();
   const saved = await kv.get('db');
-  if (saved && saved.trails) { db = saved; db.settings = Object.assign({ units: 'imperial', minAcc: 25, labels: true, layer: 'topo' }, saved.settings || {}); }
+  if (saved && saved.trails) { db = saved; db.settings = Object.assign({ units: 'imperial', minAcc: 25, labels: true, layer: 'topo', shade: false }, saved.settings || {}); }
   setLayer(db.settings.layer);
   const r = await kv.get('rec');
   if (r && Array.isArray(r.pts)) {

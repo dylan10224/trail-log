@@ -1,7 +1,7 @@
 // Trail Log service worker: keeps the app and viewed map tiles available offline.
-const APP = 'trail-log-v1';
+const APP = 'trail-log-v2';
 const SHELL = ['./', './index.html', './leaflet.js', './leaflet.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
-const TILE_HOSTS = /(^|\.)basemap\.nationalmap\.gov$|(^|\.)arcgisonline\.com$/;
+const TILE_HOSTS = /(^|\.)basemap\.nationalmap\.gov$|(^|\.)arcgisonline\.com$|(^|\.)wvgis\.wvu\.edu$/;
 const MAX_TILES = 6000;
 let puts = 0;
 
@@ -21,11 +21,13 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const u = new URL(req.url);
   if (u.origin === self.location.origin) {
-    // App files: answer from cache at once, refresh in the background.
+    // App files: get the newest copy when there's signal, fall back to the saved copy when there isn't.
     e.respondWith(caches.open(APP).then(async c => {
       const hit = await c.match(req, { ignoreSearch: true });
-      const net = fetch(req).then(res => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => hit || Response.error());
-      return hit || net;
+      const net = fetch(req).then(res => { if (res.ok) c.put(req, res.clone()); return res; });
+      if (!hit) return net;
+      const timeout = new Promise(r => setTimeout(() => r(hit), 3500));
+      return Promise.race([net.catch(() => hit), timeout]);
     }));
     return;
   }
