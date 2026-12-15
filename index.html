@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Trail Log</title>
+<meta name="description" content="Record GPS trails with elevation, mark stops and areas on a topo or satellite map, label them, and export GPX.">
+<meta name="theme-color" content="#1f3d2b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Trail Log">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="leaflet.css">
+<style>
+:root{--forest:#1f3d2b;--pri:#1f3d2b;--bg:#f3f1ec;--card:#fff;--ink:#17201a;--mute:#5d6a61;--line:#dcd7cc;--blaze:#ff6a13;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--forest:#132a1e;--pri:#2f6b47;--bg:#0d1411;--card:#17211c;--ink:#e6ede8;--mute:#9aa8a0;--line:#2a3a31}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--blaze);outline-offset:2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--forest);color:#fff;padding-top:env(safe-area-inset-top);flex:none}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px max(16px,env(safe-area-inset-right)) 2px max(16px,env(safe-area-inset-left))}
+.bar b{font-size:21px;letter-spacing:-.01em}
+.gps{font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:rgba(255,255,255,.14);white-space:nowrap}
+.gps.ok{background:#2e9e5b}.gps.weak{background:#c77d12}.gps.bad{background:#b3261e}
+nav{display:flex;padding:0 max(6px,env(safe-area-inset-right)) 0 max(6px,env(safe-area-inset-left))}
+nav button{flex:1;background:none;border:0;color:rgba(255,255,255,.72);padding:8px 2px 10px;font-size:15px;font-weight:600;border-bottom:3px solid transparent;min-height:44px}
+nav button.on{color:#fff;border-color:var(--blaze)}
+</style>
+<header>
+  <div class="bar"><b>Trail Log</b><span id="gps" class="gps">GPS off</span></div>
+  <nav id="tabs">
+    <button data-v="map" class="on">Map</button>
+    <button data-v="trails">Trails</button>
+    <button data-v="stops">Stops</button>
+    <button data-v="areas">Areas</button>
+    <button data-v="data">Data</button>
+  </nav>
+</header>
+
+<style>
+main{flex:1;position:relative;overflow:hidden}
+.view{position:absolute;inset:0;display:none}
+.view.on{display:block}
+#map{position:absolute;inset:0;background:#cdd6cc;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.mapctl{position:absolute;top:10px;left:max(10px,env(safe-area-inset-left));z-index:500}
+.seg{display:flex;background:var(--card);border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.28);overflow:hidden}
+.seg button{border:0;background:none;padding:8px 12px;font-size:14px;font-weight:600;min-height:44px}
+.seg button.on{background:var(--pri);color:#fff}
+.mapbtns{position:absolute;top:10px;right:max(10px,env(safe-area-inset-right));z-index:500;display:flex;flex-direction:column;gap:8px}
+.mapbtns button{width:44px;height:44px;border-radius:10px;border:0;background:var(--card);box-shadow:0 2px 10px rgba(0,0,0,.28);display:grid;place-items:center;color:var(--ink)}
+.mapbtns button.on{color:#fff;background:#2f80ed}
+.panel{position:absolute;left:0;right:0;bottom:0;z-index:600;background:var(--card);border-radius:18px 18px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.22);padding:12px max(14px,env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;text-align:center}
+.stats small{display:block;font-size:12px;color:var(--mute);font-weight:600}
+.stats b{display:block;font-size:19px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctl{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:8px;margin-top:10px}
+.ctl button,.btns button,.acts button,.tb button{min-height:48px;border-radius:12px;border:1px solid var(--line);background:var(--bg);font-weight:600;font-size:15px;padding:6px 10px;line-height:1.2}
+.rec{background:var(--blaze)!important;color:#fff;border-color:var(--blaze)!important}
+.panel.live .rec::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:#fff;margin-right:8px;vertical-align:1px;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.25}}
+.hint{margin:8px 0 0;font-size:13px;color:var(--mute);text-align:center}
+.drawbar{position:absolute;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:600;background:var(--card);border-radius:16px;padding:12px;box-shadow:0 4px 20px rgba(0,0,0,.3);text-align:center;font-weight:600}
+.drawbar .btns{margin-top:10px}
+.leaflet-tooltip.lbl{background:rgba(12,22,17,.8);color:#fff;border:0;box-shadow:none;font:600 12px/1.25 system-ui,-apple-system,sans-serif;padding:3px 7px;border-radius:6px}
+.leaflet-tooltip.lbl::before{display:none}
+.leaflet-container{font-family:inherit}
+</style>
+<main>
+  <section id="v-map" class="view on">
+    <div id="map"></div>
+    <div class="mapctl">
+      <div class="seg" id="lyr">
+        <button data-l="topo" class="on">Topo</button>
+        <button data-l="sat">Satellite</button>
+        <button data-l="hybrid">Hybrid</button>
+      </div>
+    </div>
+    <div class="mapbtns">
+      <button id="locate" aria-label="Follow my location" title="Follow my location"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg></button>
+      <button id="fitall" aria-label="Show everything" title="Show everything"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg></button>
+    </div>
+    <div id="drawbar" class="drawbar" hidden>
+      <div>Tap the map to place each corner</div>
+      <div id="drawinfo" class="hint"></div>
+      <div class="btns"><button id="drawUndo">Undo</button><button id="drawCancel">Cancel</button><button id="drawDone" class="pri">Done</button></div>
+    </div>
+    <div id="panel" class="panel">
+      <div class="stats">
+        <div><small>Time</small><b id="sTime">0:00</b></div>
+        <div><small>Distance</small><b id="sDist">0 ft</b></div>
+        <div><small>Elevation</small><b id="sAlt">—</b></div>
+        <div><small>Climb</small><b id="sGain">0 ft</b></div>
+      </div>
+      <div class="ctl" id="ctlIdle"><button id="bMark">Mark stop</button><button id="bRec" class="rec">Record trail</button><button id="bArea">Draw area</button></div>
+      <div class="ctl" id="ctlRec" hidden><button id="bMark2">Mark stop</button><button id="bPause">Pause</button><button id="bEnd" class="rec">Finish</button></div>
+      <p id="hint" class="hint">Press and hold anywhere on the map to drop a stop there.</p>
+    </div>
+  </section>
+
+  <style>
+  .list{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:18px max(16px,env(safe-area-inset-right)) calc(28px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+  .list>*{max-width:760px;margin-inline:auto}
+  .lhead{display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap;margin-bottom:12px}
+  .lhead h2{margin:0;font-size:34px;line-height:1.05;letter-spacing:-.02em}
+  .mute{color:var(--mute)}.small{font-size:14px}
+  .tb{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}.tb button{flex:1 1 140px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+  .ct{display:flex;align-items:center;gap:10px}
+  .ct h3{margin:0;font-size:18px;line-height:1.25;overflow-wrap:anywhere;flex:1}
+  .chip{font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;background:var(--bg);border:1px solid var(--line);white-space:nowrap}
+  .dot{flex:none;width:16px;height:16px;border-radius:50%;box-shadow:0 0 0 2px var(--line)}
+  .meta{margin:6px 0 0;color:var(--mute);font-size:14px;font-variant-numeric:tabular-nums}
+  .notes{margin:8px 0 0;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+  .prof{display:block;width:100%;height:64px;margin:10px 0 0;border-radius:8px;background:var(--bg)}
+  .acts{display:flex;gap:8px;margin-top:12px}.acts button{flex:1;min-height:44px}
+  .empty{text-align:center;padding:48px 16px;color:var(--mute)}
+  .empty b{display:block;color:var(--ink);font-size:18px;margin-bottom:4px}
+  .grp{font-size:13px;font-weight:700;color:var(--mute);margin:18px 0 8px}
+  .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+  .row:first-of-type{border-top:0}
+  .row span{flex:1}
+  .card h3.sec{margin:0 0 6px;font-size:17px}
+  .card p{margin:6px 0}
+  .seg.flat{box-shadow:none;border:1px solid var(--line);flex:none}
+  .bar-meter{height:8px;border-radius:99px;background:var(--bg);overflow:hidden;margin-top:8px}
+  .bar-meter i{display:block;height:100%;background:var(--blaze);width:0}
+  </style>
+  <section id="v-trails" class="view list"></section>
+  <section id="v-stops" class="view list"></section>
+  <section id="v-areas" class="view list"></section>
+  <section id="v-data" class="view list"></section>
+</main>
+
+<style>
+dialog{border:0;border-radius:18px;padding:0;width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 40px);background:var(--card);color:var(--ink);box-shadow:0 12px 40px rgba(0,0,0,.4)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog form{padding:18px;display:grid;gap:14px}
+dialog h2{margin:0;font-size:24px;line-height:1.1}
+dialog p{margin:0}
+dialog label{display:grid;gap:4px;font-size:14px;font-weight:600;color:var(--mute)}
+input,select,textarea{font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font-weight:400;width:100%}
+fieldset{border:0;padding:0;margin:0;min-width:0}
+legend{font-size:14px;font-weight:600;color:var(--mute);padding:0;margin-bottom:6px}
+.colors{display:flex;flex-wrap:wrap;gap:10px}
+.colors legend{width:100%}
+.colors label{position:relative;display:block}
+.colors input{position:absolute;opacity:0;width:1px;height:1px}
+.colors i{display:block;width:38px;height:38px;border-radius:50%;border:2px solid var(--line)}
+.colors input:checked+i{outline:3px solid var(--ink);outline-offset:2px}
+.colors input:focus-visible+i{outline:3px solid var(--blaze);outline-offset:2px}
+.kinds{display:flex;gap:8px}
+.kinds label{flex:1;display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink);font-size:15px}
+.kinds input{width:auto}
+.btns{display:flex;gap:8px;flex-wrap:wrap}.btns button{flex:1 1 90px}
+.pri{background:var(--pri)!important;color:#fff;border-color:var(--pri)!important}
+.danger{color:#c62828}
+@media (prefers-color-scheme:dark){.danger{color:#ff8a80}}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 168px);transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;z-index:3000;opacity:0;pointer-events:none;transition:opacity .2s;width:max-content;max-width:90vw;text-align:center}
+#toast.on{opacity:1}
+</style>
+<dialog id="sheet"><form id="sheetForm" novalidate></form></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="leaflet.js"></script>
+<script>
+{
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const hexOk = c => /^#[0-9a-f]{6}$/i.test(c || '');
+let toastT;
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
+
+const COLORS = [['Orange','#ff6a13'],['Yellow','#ffd60a'],['Blue','#2f80ed'],['Red','#e5383b'],['Purple','#9b5de5'],['Teal','#00c2c7'],['Pink','#ff4fa3'],['White','#ffffff']];
+const CATS = {
+  stop:['Stop','#ff6a13'], cabin:['Cabin / building','#c0392b'], camp:['Camp / fire ring','#e67e22'],
+  stand:['Tree stand','#8b5a2b'], blind:['Blind','#6b7d3a'], plot:['Food plot / field','#27ae60'],
+  water:['Water / spring','#2f80ed'], gate:['Gate','#f2c94c'], view:['Viewpoint','#9b5de5'],
+  hazard:['Hazard','#222222'], other:['Other','#7f8c8d']
+};
+
+/* ---------- storage (IndexedDB, localStorage fallback) ---------- */
+const kv = {
+  db: null,
+  async open() {
+    try {
+      this.db = await new Promise((res, rej) => { const r = indexedDB.open('trail-log', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    } catch (e) { this.db = null; }
+  },
+  async get(k) {
+    if (this.db) { try { return await new Promise((res, rej) => { const q = this.db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); } catch (e) {} }
+    try { const v = localStorage.getItem('tl.' + k); return v ? JSON.parse(v) : undefined; } catch (e) { return undefined; }
+  },
+  async set(k, v) {
+    if (this.db) { try { await new Promise((res, rej) => { const tx = this.db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); return true; } catch (e) {} }
+    try { localStorage.setItem('tl.' + k, JSON.stringify(v)); return true; } catch (e) { toast('Could not save — storage is full or blocked. Export a backup.'); return false; }
+  },
+  async del(k) {
+    if (this.db) { try { await new Promise(res => { const tx = this.db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(k); tx.oncomplete = res; tx.onerror = res; }); } catch (e) {} }
+    try { localStorage.removeItem('tl.' + k); } catch (e) {}
+  }
+};
+let db = { trails: [], stops: [], areas: [], settings: { units: 'imperial', minAcc: 25, labels: true, layer: 'topo' } };
+const save = () => kv.set('db', db);
+
+/* ---------- geo math ---------- */
+const R = 6371008.8, rad = x => x * Math.PI / 180;
+function dist(a, b) { const dLat = rad(b[0] - a[0]), dLon = rad(b[1] - a[1]); const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLon / 2) ** 2; return 2 * R * Math.asin(Math.min(1, Math.sqrt(h))); }
+function stats(pts) {
+  let d = 0; const prof = [];
+  for (let i = 0; i < pts.length; i++) { if (i && !pts[i][4]) d += dist(pts[i - 1], pts[i]); if (pts[i][2] != null) prof.push([d, pts[i][2]]); }
+  const sm = prof.map((p, i) => { let s = 0, n = 0; for (let j = Math.max(0, i - 2); j <= Math.min(prof.length - 1, i + 2); j++) { s += prof[j][1]; n++; } return [p[0], s / n]; });
+  let gain = 0, loss = 0, anc = sm.length ? sm[0][1] : 0, min = Infinity, max = -Infinity;
+  for (const [, a] of sm) { min = Math.min(min, a); max = Math.max(max, a); if (a - anc >= 3) { gain += a - anc; anc = a; } else if (anc - a >= 3) { loss += anc - a; anc = a; } }
+  return { d, gain, loss, min: sm.length ? min : null, max: sm.length ? max : null, prof: sm };
+}
+const statCache = new WeakMap();
+const st = t => { let s = statCache.get(t.pts); if (!s) { s = stats(t.pts); statCache.set(t.pts, s); } return s; };
+function areaM2(ring) {
+  if (ring.length < 3) return 0;
+  const lat0 = rad(ring.reduce((s, p) => s + p[0], 0) / ring.length);
+  const xy = ring.map(p => [R * rad(p[1]) * Math.cos(lat0), R * rad(p[0])]);
+  let s = 0; for (let i = 0; i < xy.length; i++) { const [x1, y1] = xy[i], [x2, y2] = xy[(i + 1) % xy.length]; s += x1 * y2 - x2 * y1; }
+  return Math.abs(s) / 2;
+}
+const perim = ring => ring.reduce((s, p, i) => s + (ring.length > 1 ? dist(p, ring[(i + 1) % ring.length]) : 0), 0);
+function segsOf(pts) { const out = []; let cur = []; for (const p of pts) { if (p[4] && cur.length) { out.push(cur); cur = []; } cur.push([p[0], p[1]]); } if (cur.length) out.push(cur); return out; }
+
+/* ---------- formatting ---------- */
+const imp = () => db.settings.units !== 'metric';
+function fD(m) { if (imp()) { const mi = m / 1609.344; return mi < 0.1 ? Math.round(m * 3.28084).toLocaleString() + ' ft' : mi.toFixed(mi < 10 ? 2 : 1) + ' mi'; } return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(2) + ' km'; }
+function fA(m) { return m == null || isNaN(m) ? '—' : imp() ? Math.round(m * 3.28084).toLocaleString() + ' ft' : Math.round(m).toLocaleString() + ' m'; }
+function fT(s) { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; }
+function fAc(m2) { return imp() ? (m2 / 4046.856).toFixed(m2 < 40468 ? 2 : 1) + ' acres' : (m2 / 10000).toFixed(2) + ' ha'; }
+const fDate = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const fLL = (a, b) => `${a.toFixed(5)}, ${b.toFixed(5)}`;
+
+function profSVG(prof, color) {
+  if (prof.length < 2) return '<p class="meta">No elevation data for this one.</p>';
+  if (color === '#ffffff') color = '#8a8f8c';
+  const W = 300, H = 64, d0 = prof[0][0], d1 = prof[prof.length - 1][0];
+  let lo = Infinity, hi = -Infinity; prof.forEach(p => { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });
+  const pad = Math.max(4, (hi - lo) * .12); lo -= pad; hi += pad;
+  const step = Math.max(1, Math.floor(prof.length / 400)); let path = '';
+  for (let i = 0; i < prof.length; i += step) { const x = (prof[i][0] - d0) / ((d1 - d0) || 1) * W, y = H - (prof[i][1] - lo) / (hi - lo) * H; path += (path ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1); }
+  return `<svg class="prof" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Elevation profile"><path d="${path}L${W},${H}L0,${H}Z" fill="${color}" fill-opacity=".2"/><path d="${path}" fill="none" stroke="${color}" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+/* ---------- map ---------- */
+const map = L.map('map', { zoomControl: false, attributionControl: true, maxZoom: 20 }).setView([39, -96], 4);
+const LAYERS = {
+  topo: L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 20, attribution: 'USGS The National Map' }),
+  sat: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 19, maxZoom: 20, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' }),
+  hybrid: L.tileLayer('https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryTopo/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 20, attribution: 'USGS The National Map' })
+};
+let curLayer = 'topo';
+function setLayer(k) {
+  if (!LAYERS[k]) k = 'topo';
+  Object.values(LAYERS).forEach(l => map.removeLayer(l)); LAYERS[k].addTo(map); curLayer = k;
+  document.querySelectorAll('#lyr button').forEach(b => b.classList.toggle('on', b.dataset.l === k));
+}
+$('#lyr').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; setLayer(b.dataset.l); db.settings.layer = b.dataset.l; save(); });
+
+const gAreas = L.layerGroup().addTo(map), gTrails = L.layerGroup().addTo(map), gRec = L.layerGroup().addTo(map), gStops = L.layerGroup().addTo(map), gMe = L.layerGroup().addTo(map);
+const recCase = L.polyline([], { color: '#000', opacity: .45, weight: 9, interactive: false }).addTo(gRec);
+const recLine = L.polyline([], { color: '#ff6a13', weight: 5, interactive: false }).addTo(gRec);
+const meAcc = L.circle([0, 0], { radius: 1, color: '#2f80ed', weight: 1, fillOpacity: .12, interactive: false });
+const meDot = L.circleMarker([0, 0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f80ed', fillOpacity: 1, interactive: false });
+
+const panel = $('#panel');
+new ResizeObserver(() => { const h = panel.hidden ? 0 : panel.offsetHeight; $('#map').style.bottom = h + 'px'; map.invalidateSize(); }).observe(panel);
+
+function labelAt(ll, text, group, opts = {}) {
+  const anchor = L.circleMarker(ll, { radius: 0, opacity: 0, fillOpacity: 0, interactive: false });
+  anchor.bindTooltip(esc(text), Object.assign({ permanent: true, direction: 'right', offset: [8, 0], className: 'lbl' }, opts));
+  anchor.addTo(group);
+}
+function drawData() {
+  gTrails.clearLayers(); gStops.clearLayers(); gAreas.clearLayers();
+  const lbl = db.settings.labels;
+  for (const a of db.areas) {
+    const p = L.polygon(a.ring, { color: a.color, weight: 3, fillColor: a.color, fillOpacity: .16 }).addTo(gAreas);
+    p.on('click', () => { if (!drawing) editArea(a.id); });
+    if (lbl) labelAt(p.getBounds().getCenter(), a.name, gAreas, { direction: 'center', offset: [0, 0] });
+  }
+  for (const t of db.trails) {
+    const segs = segsOf(t.pts);
+    L.polyline(segs, { color: '#000', opacity: .45, weight: 9, interactive: false }).addTo(gTrails);
+    const l = L.polyline(segs, { color: t.color, weight: 5 }).addTo(gTrails);
+    l.on('click', () => { if (!drawing) editTrail(t.id); });
+    if (lbl && t.pts.length) { const m = t.pts[Math.floor(t.pts.length / 2)]; labelAt([m[0], m[1]], t.name, gTrails); }
+  }
+  for (const s of db.stops) {
+    const c = (CATS[s.cat] || CATS.other)[1];
+    const m = L.circleMarker([s.lat, s.lon], { radius: 9, color: '#fff', weight: 2.5, fillColor: c, fillOpacity: 1 }).addTo(gStops);
+    m.on('click', () => { if (!drawing) editStop(s.id); });
+    if (lbl) m.bindTooltip(esc(s.name), { permanent: true, direction: 'right', offset: [10, 0], className: 'lbl' });
+  }
+}
+function allBounds() {
+  const b = L.latLngBounds([]);
+  db.trails.forEach(t => t.pts.forEach(p => b.extend([p[0], p[1]])));
+  db.stops.forEach(s => b.extend([s.lat, s.lon]));
+  db.areas.forEach(a => a.ring.forEach(p => b.extend(p)));
+  if (rec) rec.pts.forEach(p => b.extend([p[0], p[1]]));
+  return b;
+}
+function fitAll() { const b = allBounds(); if (b.isValid()) { follow = false; $('#locate').classList.remove('on'); map.fitBounds(b, { padding: [40, 40], maxZoom: 17 }); } else if (fix) map.setView([fix.lat, fix.lon], 16); else toast('Nothing saved yet'); }
+$('#fitall').onclick = fitAll;
+
+/* ---------- GPS ---------- */
+let watchId = null, fix = null, follow = false, firstFix = true;
+function startGPS() {
+  if (watchId != null) return;
+  if (!('geolocation' in navigator)) { toast('This browser has no GPS access'); return; }
+  $('#gps').textContent = 'GPS starting…';
+  watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+}
+function onErr(e) {
+  const g = $('#gps');
+  if (e.code === 1) { g.textContent = 'GPS blocked'; g.className = 'gps bad'; watchId = null; sheet(`<h2>Location is turned off</h2><p>Trail Log needs your location to record. On iPhone: Settings → Privacy &amp; Security → Location Services → Safari Websites → <b>While Using the App</b>, with Precise Location on. Then reload this page.</p><p class="mute small">This only works when the page is opened over https (for example GitHub Pages), not from a file.</p><div class="btns"><button value="cancel" class="pri">OK</button></div>`, () => true); }
+  else if (e.code === 2) { g.textContent = 'No GPS signal'; g.className = 'gps bad'; }
+}
+function onPos(p) {
+  const c = p.coords;
+  fix = { lat: c.latitude, lon: c.longitude, alt: c.altitude, acc: c.accuracy, altAcc: c.altitudeAccuracy, t: p.timestamp || Date.now() };
+  const g = $('#gps'); g.textContent = 'GPS ±' + (imp() ? Math.round(fix.acc * 3.28084) + ' ft' : Math.round(fix.acc) + ' m');
+  g.className = 'gps ' + (fix.acc <= db.settings.minAcc ? 'ok' : 'weak');
+  const ll = [fix.lat, fix.lon];
+  meAcc.setLatLng(ll).setRadius(fix.acc); meDot.setLatLng(ll);
+  if (!gMe.hasLayer(meDot)) { meAcc.addTo(gMe); meDot.addTo(gMe); }
+  if (firstFix) { firstFix = false; if (!allBounds().isValid() || rec) { map.setView(ll, 17); follow = true; $('#locate').classList.add('on'); } }
+  else if (follow) map.panTo(ll, { animate: true });
+  if (rec && !rec.paused) addPoint();
+  if (!rec) $('#sAlt').textContent = fA(fix.alt);
+}
+$('#locate').onclick = () => {
+  startGPS();
+  follow = !follow || !fix; $('#locate').classList.toggle('on', follow);
+  if (follow && fix) map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 16));
+  else if (!fix) toast('Waiting for GPS…');
+};
+map.on('dragstart', () => { follow = false; $('#locate').classList.remove('on'); });
+
+/* ---------- recording ---------- */
+let rec = null, saveT = 0, tick = null, hiddenAt = 0, wake = null;
+const elapsed = () => rec ? (rec.acc + (rec.paused ? 0 : Date.now() - rec.runStart)) / 1000 : 0;
+async function wakeOn() { try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) {} }
+function wakeOff() { try { wake && wake.release(); } catch (e) {} wake = null; }
+function persistRec(force) { if (!rec) return; const now = Date.now(); if (!force && now - saveT < 4000) return; saveT = now; rec.lastT = now; kv.set('rec', rec); }
+
+function addPoint() {
+  if (!fix || fix.acc > db.settings.minAcc) return;
+  const last = rec.pts[rec.pts.length - 1], p = [fix.lat, fix.lon];
+  const newSeg = rec.newSeg ? 1 : 0;
+  if (last && !newSeg) {
+    const d = dist(last, p), dt = (fix.t - rec.start) / 1000 - last[3];
+    if (d < Math.max(3, fix.acc * .35) && dt < 60) return;
+    if (dt > 0 && d / dt > 35) return; // >35 m/s (~78 mph) is a GPS jump, not you
+  }
+  const alt = fix.alt != null && (fix.altAcc == null || fix.altAcc < 50) ? Math.round(fix.alt * 10) / 10 : null;
+  rec.pts.push([+fix.lat.toFixed(6), +fix.lon.toFixed(6), alt, Math.round((fix.t - rec.start) / 1000), newSeg]);
+  rec.newSeg = false;
+  drawRec(); updStats(); persistRec();
+}
+function drawRec() { const s = rec ? segsOf(rec.pts) : []; recLine.setLatLngs(s); recCase.setLatLngs(s); }
+function updStats() {
+  if (!rec) { $('#sTime').textContent = '0:00'; $('#sDist').textContent = fD(0); $('#sGain').textContent = fA(0); $('#sAlt').textContent = fA(fix && fix.alt); return; }
+  const s = stats(rec.pts);
+  $('#sTime').textContent = fT(elapsed()); $('#sDist').textContent = fD(s.d); $('#sGain').textContent = fA(s.gain);
+  $('#sAlt').textContent = fA(fix && fix.alt != null ? fix.alt : (rec.pts.length ? rec.pts[rec.pts.length - 1][2] : null));
+}
+function recUI() {
+  const on = !!rec;
+  $('#ctlIdle').hidden = on; $('#ctlRec').hidden = !on;
+  panel.classList.toggle('live', on && !rec.paused);
+  $('#bPause').textContent = on && rec.paused ? 'Resume' : 'Pause';
+  $('#hint').textContent = !on ? 'Press and hold anywhere on the map to drop a stop there.' : rec.paused ? 'Paused — tap Resume to keep recording.' : 'Recording. Keep this screen open — your phone stops GPS for web apps when it locks.';
+  clearInterval(tick); if (on && !rec.paused) tick = setInterval(updStats, 1000);
+  updStats();
+}
+function startRec() {
+  startGPS();
+  const now = Date.now();
+  rec = { id: uid(), start: now, runStart: now, acc: 0, paused: false, pts: [], newSeg: false };
+  follow = true; $('#locate').classList.add('on'); if (fix) map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 17));
+  wakeOn(); persistRec(true); recUI(); drawRec();
+  toast(fix ? 'Recording started' : 'Recording — waiting for GPS…');
+  if (fix) addPoint();
+}
+function pauseRec() { if (!rec || rec.paused) return; rec.acc += Date.now() - rec.runStart; rec.paused = true; wakeOff(); persistRec(true); recUI(); }
+function resumeRec() { if (!rec || !rec.paused) return; rec.paused = false; rec.runStart = Date.now(); rec.newSeg = true; wakeOn(); persistRec(true); recUI(); }
+$('#bRec').onclick = startRec;
+$('#bPause').onclick = () => rec && (rec.paused ? resumeRec() : pauseRec());
+$('#bEnd').onclick = finishRec;
+
+function finishRec() {
+  if (!rec) return;
+  const wasLive = !rec.paused; pauseRec();
+  const s = stats(rec.pts), n = db.trails.length + 1;
+  const resume = () => { if (wasLive) resumeRec(); };
+  if (rec.pts.length < 2) {
+    sheet(`<h2>Not enough track yet</h2><p class="mute">Only ${rec.pts.length} GPS point${rec.pts.length === 1 ? '' : 's'} so far. Walk a bit further, or discard this one.</p><div class="btns"><button value="discard" class="danger">Discard</button><button value="cancel" class="pri">Keep going</button></div>`,
+      v => { if (v === 'discard') { discardRec(); } return true; }, resume);
+    return;
+  }
+  sheet(`<h2>Save this walk</h2>
+    <p class="mute">${fD(s.d)} · ${fT(elapsed())} · climb ${fA(s.gain)} · ${rec.pts.length} points</p>
+    <label>Name<input name="name" value="${esc('Trail ' + n)}" maxlength="80" autocomplete="off"></label>
+    <fieldset><legend>Save as</legend><div class="kinds"><label><input type="radio" name="kind" value="trail" checked> Trail</label><label><input type="radio" name="kind" value="area"> Area boundary</label></div></fieldset>
+    ${colorPick(COLORS[db.trails.length % COLORS.length][1])}
+    <label>Notes<textarea name="notes" rows="2" placeholder="Condition, blazes, where it connects…"></textarea></label>
+    <div class="btns"><button value="discard" class="danger">Discard</button><button value="cancel">Keep going</button><button value="save" class="pri">Save</button></div>`,
+    (v, fd, btn) => {
+      if (v === 'discard') { if (!btn.dataset.ok) { btn.dataset.ok = 1; btn.textContent = 'Tap again'; return false; } discardRec(); return true; }
+      const name = (fd.get('name') || '').trim() || 'Trail ' + n, color = hexOk(fd.get('color')) ? fd.get('color') : '#ff6a13', notes = fd.get('notes') || '';
+      if (fd.get('kind') === 'area') db.areas.push({ id: uid(), name, color, notes, ring: rec.pts.map(p => [p[0], p[1]]), t: rec.start });
+      else db.trails.push({ id: rec.id, name, color, notes, start: rec.start, dur: Math.round(elapsed()), pts: rec.pts });
+      rec = null; kv.del('rec'); save(); drawRec(); recUI(); drawData(); renderAll();
+      toast('Saved “' + name + '”'); return true;
+    }, resume);
+}
+function discardRec() { rec = null; kv.del('rec'); wakeOff(); drawRec(); recUI(); toast('Discarded'); }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); persistRec(true); }
+  else if (rec && !rec.paused) { wakeOn(); if (hiddenAt && Date.now() - hiddenAt > 20000) toast('GPS was paused while the screen was off — that gap will show as a straight line.', 5000); }
+});
+
+/* ---------- stops ---------- */
+function markHere() {
+  startGPS();
+  if (!fix) { toast('Waiting for GPS — or press and hold the map to place a stop'); return; }
+  stopSheet({ id: uid(), name: '', cat: 'stop', notes: '', lat: fix.lat, lon: fix.lon, alt: fix.alt, t: Date.now() }, true);
+}
+$('#bMark').onclick = markHere; $('#bMark2').onclick = markHere;
+async function lookupElev(lat, lon) {
+  try {
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 6000);
+    const r = await fetch(`https://epqs.nationalmap.gov/v1/json?x=${lon}&y=${lat}&units=Meters&wkid=4326&includeDate=false`, { signal: ctl.signal });
+    const j = await r.json(); const v = parseFloat(j.value);
+    return isFinite(v) && v > -1000 ? Math.round(v * 10) / 10 : null;
+  } catch (e) { return null; }
+}
+function newStopAt(lat, lon) {
+  const s = { id: uid(), name: '', cat: 'stop', notes: '', lat, lon, alt: null, t: Date.now() };
+  stopSheet(s, true);
+  lookupElev(lat, lon).then(a => { if (a != null && s.alt == null) { s.alt = a; s.altSrc = 'usgs'; const el = $('#stEl'); if (el) el.textContent = fA(a); } });
+}
+function stopSheet(s, isNew) {
+  sheet(`<h2>${isNew ? 'New stop' : 'Edit stop'}</h2>
+    <p class="mute small">${fLL(s.lat, s.lon)} · elevation <span id="stEl">${fA(s.alt)}</span></p>
+    <label>Name<input name="name" value="${esc(s.name)}" maxlength="80" placeholder="e.g. Ridge stand, Big spring" autocomplete="off"></label>
+    <label>Type<select name="cat">${Object.entries(CATS).map(([k, [n]]) => `<option value="${k}"${k === s.cat ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label>Notes<textarea name="notes" rows="3">${esc(s.notes || '')}</textarea></label>
+    <div class="btns">${isNew ? '' : '<button value="show">Map</button><button value="delete" class="danger">Delete</button>'}<button value="cancel">Cancel</button><button value="save" class="pri">Save</button></div>`,
+    (v, fd, btn) => {
+      if (v === 'show') { showOnMap([[s.lat, s.lon]], 18); return true; }
+      if (v === 'delete') { if (!btn.dataset.ok) { btn.dataset.ok = 1; btn.textContent = 'Tap again'; return false; } db.stops = db.stops.filter(x => x.id !== s.id); }
+      else {
+        s.cat = CATS[fd.get('cat')] ? fd.get('cat') : 'stop'; s.notes = fd.get('notes') || '';
+        s.name = (fd.get('name') || '').trim() || CATS[s.cat][0] + ' ' + (db.stops.filter(x => x.cat === s.cat).length + (isNew ? 1 : 0));
+        if (isNew) db.stops.push(s);
+      }
+      save(); drawData(); renderAll(); return true;
+    });
+}
+const editStop = id => { const s = db.stops.find(x => x.id === id); if (s) stopSheet(s, false); };
+
+/* long-press on map → new stop */
+{
+  const mc = map.getContainer(); let t = null, xy = null, lastLP = 0;
+  mc.addEventListener('touchstart', e => {
+    clearTimeout(t); if (e.touches.length !== 1 || drawing) return;
+    xy = [e.touches[0].clientX, e.touches[0].clientY];
+    t = setTimeout(() => { const r = mc.getBoundingClientRect(); const ll = map.containerPointToLatLng([xy[0] - r.left, xy[1] - r.top]); lastLP = Date.now(); try { navigator.vibrate && navigator.vibrate(30); } catch (x) {} newStopAt(ll.lat, ll.lng); }, 650);
+  }, { passive: true });
+  mc.addEventListener('touchmove', e => { if (xy && Math.hypot(e.touches[0].clientX - xy[0], e.touches[0].clientY - xy[1]) > 10) clearTimeout(t); }, { passive: true });
+  ['touchend', 'touchcancel'].forEach(ev => mc.addEventListener(ev, () => clearTimeout(t), { passive: true }));
+  map.on('contextmenu', e => { if (!drawing && Date.now() - lastLP > 1500) newStopAt(e.latlng.lat, e.latlng.lng); });
+}
+
+/* ---------- areas (draw by tapping) ---------- */
+let drawing = null;
+function startDraw() {
+  showView('map');
+  drawing = { pts: [], poly: L.polygon([], { color: '#ff6a13', weight: 3, dashArray: '6 6', fillOpacity: .15, interactive: false }).addTo(map), dots: L.layerGroup().addTo(map) };
+  panel.hidden = true; $('#drawbar').hidden = false; updDraw();
+}
+function updDraw() {
+  if (!drawing) return;
+  drawing.poly.setLatLngs(drawing.pts); drawing.dots.clearLayers();
+  drawing.pts.forEach(p => L.circleMarker(p, { radius: 6, color: '#fff', weight: 2, fillColor: '#ff6a13', fillOpacity: 1, interactive: false }).addTo(drawing.dots));
+  const n = drawing.pts.length;
+  $('#drawinfo').textContent = n < 3 ? `${n} of at least 3 corners` : `${n} corners · ${fAc(areaM2(drawing.pts))}`;
+}
+function endDraw() { if (!drawing) return; map.removeLayer(drawing.poly); map.removeLayer(drawing.dots); drawing = null; $('#drawbar').hidden = true; panel.hidden = false; }
+map.on('click', e => { if (!drawing) return; drawing.pts.push([+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]); updDraw(); });
+$('#bArea').onclick = startDraw;
+$('#drawUndo').onclick = () => { if (drawing) { drawing.pts.pop(); updDraw(); } };
+$('#drawCancel').onclick = endDraw;
+$('#drawDone').onclick = () => {
+  if (!drawing || drawing.pts.length < 3) { toast('Tap at least 3 corners'); return; }
+  const a = { id: uid(), name: '', color: COLORS[db.areas.length % COLORS.length][1], notes: '', ring: drawing.pts.slice(), t: Date.now() };
+  endDraw(); areaSheet(a, true);
+};
+function areaSheet(a, isNew) {
+  sheet(`<h2>${isNew ? 'New area' : 'Edit area'}</h2>
+    <p class="mute">${fAc(areaM2(a.ring))} · perimeter ${fD(perim(a.ring))}</p>
+    <label>Name<input name="name" value="${esc(a.name)}" maxlength="80" placeholder="e.g. North field, Bedding area" autocomplete="off"></label>
+    ${colorPick(a.color)}
+    <label>Notes<textarea name="notes" rows="3">${esc(a.notes || '')}</textarea></label>
+    <div class="btns">${isNew ? '' : '<button value="show">Map</button><button value="delete" class="danger">Delete</button>'}<button value="cancel">Cancel</button><button value="save" class="pri">Save</button></div>`,
+    (v, fd, btn) => {
+      if (v === 'show') { showOnMap(a.ring); return true; }
+      if (v === 'delete') { if (!btn.dataset.ok) { btn.dataset.ok = 1; btn.textContent = 'Tap again'; return false; } db.areas = db.areas.filter(x => x.id !== a.id); }
+      else {
+        a.name = (fd.get('name') || '').trim() || 'Area ' + (db.areas.length + (isNew ? 1 : 0));
+        a.color = hexOk(fd.get('color')) ? fd.get('color') : a.color; a.notes = fd.get('notes') || '';
+        if (isNew) db.areas.push(a);
+      }
+      save(); drawData(); renderAll(); return true;
+    });
+}
+const editArea = id => { const a = db.areas.find(x => x.id === id); if (a) areaSheet(a, false); };
+
+/* ---------- trails edit ---------- */
+function editTrail(id) {
+  const t = db.trails.find(x => x.id === id); if (!t) return; const s = st(t);
+  sheet(`<h2>Edit trail</h2>
+    <p class="mute">${fD(s.d)} · ${fT(t.dur || 0)} · ↑${fA(s.gain)} ↓${fA(s.loss)} · ${fDate(t.start)}</p>
+    ${profSVG(s.prof, t.color)}
+    <label>Name<input name="name" value="${esc(t.name)}" maxlength="80" autocomplete="off"></label>
+    ${colorPick(t.color)}
+    <label>Notes<textarea name="notes" rows="3">${esc(t.notes || '')}</textarea></label>
+    <div class="btns"><button value="show">Map</button><button value="gpx">GPX</button><button value="delete" class="danger">Delete</button><button value="cancel">Cancel</button><button value="save" class="pri">Save</button></div>`,
+    (v, fd, btn) => {
+      if (v === 'show') { showTrail(t); return true; }
+      if (v === 'gpx') { exportGPX([t], [], [], t.name); return false; }
+      if (v === 'delete') { if (!btn.dataset.ok) { btn.dataset.ok = 1; btn.textContent = 'Tap again'; return false; } db.trails = db.trails.filter(x => x.id !== t.id); }
+      else { t.name = (fd.get('name') || '').trim() || t.name; t.color = hexOk(fd.get('color')) ? fd.get('color') : t.color; t.notes = fd.get('notes') || ''; }
+      save(); drawData(); renderAll(); return true;
+    });
+}
+function showOnMap(lls, z) { showView('map'); follow = false; $('#locate').classList.remove('on'); const b = L.latLngBounds(lls); setTimeout(() => { map.invalidateSize(); lls.length === 1 ? map.setView(lls[0], z || 18) : map.fitBounds(b, { padding: [50, 50], maxZoom: 18 }); }, 30); }
+function showTrail(t) {
+  showOnMap(t.pts.map(p => [p[0], p[1]]));
+  const hl = L.polyline(segsOf(t.pts), { color: '#fff', weight: 14, opacity: .7, interactive: false }).addTo(map);
+  setTimeout(() => map.removeLayer(hl), 2500);
+}
+
+/* ---------- sheet (dialog) ---------- */
+function colorPick(cur) { return `<fieldset class="colors"><legend>Color</legend>${COLORS.map(([n, c]) => `<label title="${n}"><input type="radio" name="color" value="${c}"${c === cur ? ' checked' : ''} aria-label="${n}"><i style="background:${c}"></i></label>`).join('')}</fieldset>`; }
+function sheet(html, onAct, onCancel) {
+  const d = $('#sheet'), f = $('#sheetForm');
+  f.innerHTML = html;
+  f.onsubmit = e => {
+    e.preventDefault();
+    const btn = e.submitter || document.activeElement; const v = btn && btn.value || 'save';
+    if (v === 'cancel') { d.close(); onCancel && onCancel(); return; }
+    if (onAct(v, new FormData(f), btn) !== false) d.close();
+  };
+  d.oncancel = () => { onCancel && onCancel(); };
+  if (d.open) d.close();
+  d.showModal();
+  const first = f.querySelector('input[name=name]'); if (first && !first.value) setTimeout(() => first.focus(), 50);
+}
+
+/* ---------- lists ---------- */
+const empty = (h, p) => `<div class="empty"><b>${h}</b>${p}</div>`;
+function renderTrails() {
+  const ts = [...db.trails].sort((a, b) => b.start - a.start);
+  const tot = ts.reduce((s, t) => s + st(t).d, 0);
+  $('#v-trails').innerHTML = `<div class="lhead"><h2>Trails</h2><span class="mute">${ts.length} saved · ${fD(tot)} total</span></div>` +
+    (ts.length ? ts.map(t => { const s = st(t); return `<article class="card">
+      <div class="ct"><i class="dot" style="background:${t.color}"></i><h3>${esc(t.name)}</h3></div>
+      <p class="meta">${fD(s.d)} · ${fT(t.dur || 0)} · ↑ ${fA(s.gain)} ↓ ${fA(s.loss)}<br>${fDate(t.start)} · elevation ${fA(s.min)} to ${fA(s.max)}</p>
+      ${t.notes ? `<p class="notes">${esc(t.notes)}</p>` : ''}${profSVG(s.prof, t.color)}
+      <div class="acts"><button data-a="tshow" data-id="${t.id}">Map</button><button data-a="tedit" data-id="${t.id}">Edit</button><button data-a="tgpx" data-id="${t.id}">GPX</button></div></article>`; }).join('')
+    : empty('No trails yet', 'On the Map tab, tap Record trail and walk it. When you finish, you can name it.'));
+}
+function renderStops() {
+  const groups = Object.keys(CATS).map(k => [k, db.stops.filter(s => s.cat === k).sort((a, b) => a.name.localeCompare(b.name))]).filter(g => g[1].length);
+  $('#v-stops').innerHTML = `<div class="lhead"><h2>Stops</h2><span class="mute">${db.stops.length} marked</span></div>
+    <div class="tb"><button data-a="snew">Add at my location</button><button data-a="smap">Pick on map</button></div>` +
+    (groups.length ? groups.map(([k, list]) => `<div class="grp">${esc(CATS[k][0])} · ${list.length}</div>` + list.map(s => `<article class="card">
+      <div class="ct"><i class="dot" style="background:${CATS[k][1]}"></i><h3>${esc(s.name)}</h3></div>
+      <p class="meta">Elevation ${fA(s.alt)} · ${fLL(s.lat, s.lon)}</p>${s.notes ? `<p class="notes">${esc(s.notes)}</p>` : ''}
+      <div class="acts"><button data-a="sshow" data-id="${s.id}">Map</button><button data-a="sedit" data-id="${s.id}">Edit</button></div></article>`).join('')).join('')
+    : empty('No stops yet', 'Tap Mark stop while you walk, or press and hold the map to drop one.'));
+}
+function renderAreas() {
+  const as = [...db.areas].sort((a, b) => a.name.localeCompare(b.name));
+  const tot = as.reduce((s, a) => s + areaM2(a.ring), 0);
+  $('#v-areas').innerHTML = `<div class="lhead"><h2>Areas</h2><span class="mute">${as.length} · ${fAc(tot)}</span></div>
+    <div class="tb"><button data-a="anew">Draw a new area</button></div>
+    <p class="mute small">Tip: to map a boundary on foot, record it as a trail and choose “Area boundary” when you finish.</p>` +
+    (as.length ? as.map(a => `<article class="card"><div class="ct"><i class="dot" style="background:${a.color}"></i><h3>${esc(a.name)}</h3></div>
+      <p class="meta">${fAc(areaM2(a.ring))} · perimeter ${fD(perim(a.ring))}</p>${a.notes ? `<p class="notes">${esc(a.notes)}</p>` : ''}
+      <div class="acts"><button data-a="ashow" data-id="${a.id}">Map</button><button data-a="aedit" data-id="${a.id}">Edit</button></div></article>`).join('')
+    : empty('No areas yet', 'Draw fields, bedding areas, timber stands or property corners.'));
+}
+function renderData() {
+  const u = db.settings.units, acc = db.settings.minAcc, lbl = db.settings.labels;
+  const segBtn = (a, val, cur, txt) => `<button data-a="${a}" data-val="${val}" class="${String(val) === String(cur) ? 'on' : ''}">${txt}</button>`;
+  $('#v-data').innerHTML = `<div class="lhead"><h2>Data &amp; settings</h2></div>
+  <article class="card"><h3 class="sec">Settings</h3>
+    <div class="row"><span>Units</span><div class="seg flat">${segBtn('units', 'imperial', u, 'ft / mi')}${segBtn('units', 'metric', u, 'm / km')}</div></div>
+    <div class="row"><span>Ignore GPS fixes worse than</span><div class="seg flat">${[10, 25, 50].map(v => segBtn('acc', v, acc, imp() ? Math.round(v * 3.28) + ' ft' : v + ' m')).join('')}</div></div>
+    <div class="row"><span>Name labels on map</span><div class="seg flat">${segBtn('labels', 1, lbl ? 1 : 0, 'On')}${segBtn('labels', 0, lbl ? 1 : 0, 'Off')}</div></div>
+  </article>
+  <article class="card"><h3 class="sec">Offline map</h3>
+    <p class="small">No signal out there? While you have service, zoom the map to your property, then save it. Topo and Hybrid maps save for offline use; satellite keeps whatever you've already viewed.</p>
+    <div class="acts"><button data-a="offline">Save current view offline</button><button data-a="clrtiles">Clear saved map</button></div>
+    <div class="bar-meter" id="offBar" hidden><i></i></div><p class="meta" id="offInfo"></p>
+  </article>
+  <article class="card"><h3 class="sec">Export &amp; backup</h3>
+    <p class="small">GPX opens in Google Earth, onX, Gaia GPS, CalTopo and most mapping apps. The backup file restores everything into this app on any phone.</p>
+    <div class="acts"><button data-a="xgpx">All as GPX</button><button data-a="xgeo">GeoJSON</button><button data-a="xbak">Backup</button></div>
+    <div class="acts"><button data-a="import">Import GPX or backup</button></div>
+    <input type="file" id="importFile" accept=".gpx,.json,.geojson,application/json,application/gpx+xml,text/xml" hidden>
+    <p class="meta" id="storeInfo"></p>
+  </article>
+  <article class="card"><h3 class="sec">Good to know</h3>
+    <p class="small">Keep the app open with the screen on while recording — iPhones and most Androids stop GPS for web apps when the screen locks. The app keeps the screen awake for you when it can. Your data stays on this phone; export a backup now and then.</p>
+    <p class="small">Phone GPS elevation is rough (often ±30 ft). Climb totals are smoothed to ignore jitter. Stops you drop on the map get elevation from USGS terrain data when you have signal.</p>
+  </article>`;
+  storeInfo(); tileInfo();
+}
+async function storeInfo() {
+  const el = $('#storeInfo'); if (!el) return;
+  const n = db.trails.reduce((s, t) => s + t.pts.length, 0);
+  let txt = `${db.trails.length} trails (${n.toLocaleString()} GPS points), ${db.stops.length} stops, ${db.areas.length} areas.`;
+  try { if (navigator.storage && navigator.storage.persisted && await navigator.storage.persisted()) txt += ' Storage is protected from automatic clearing.'; } catch (e) {}
+  el.textContent = txt;
+}
+function renderAll() { renderTrails(); renderStops(); renderAreas(); if ($('#v-data').classList.contains('on')) renderData(); }
+
+function showView(v) {
+  document.querySelectorAll('.view').forEach(x => x.classList.toggle('on', x.id === 'v-' + v));
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  if (v === 'map') setTimeout(() => map.invalidateSize(), 0);
+  if (v === 'data') renderData();
+}
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { if (drawing && b.dataset.v !== 'map') endDraw(); showView(b.dataset.v); } });
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]'); if (!b || b.closest('dialog')) return;
+  const id = b.dataset.id, a = b.dataset.a;
+  const t = () => db.trails.find(x => x.id === id), s = () => db.stops.find(x => x.id === id), ar = () => db.areas.find(x => x.id === id);
+  switch (a) {
+    case 'tshow': t() && showTrail(t()); break;
+    case 'tedit': editTrail(id); break;
+    case 'tgpx': t() && exportGPX([t()], [], [], t().name); break;
+    case 'snew': showView('map'); markHere(); break;
+    case 'smap': showView('map'); toast('Press and hold the map where the stop goes', 3500); break;
+    case 'sshow': s() && showOnMap([[s().lat, s().lon]], 18); break;
+    case 'sedit': editStop(id); break;
+    case 'anew': startDraw(); break;
+    case 'ashow': ar() && showOnMap(ar().ring); break;
+    case 'aedit': editArea(id); break;
+    case 'units': db.settings.units = b.dataset.val; save(); renderAll(); renderData(); drawData(); updStats(); break;
+    case 'acc': db.settings.minAcc = +b.dataset.val; save(); renderData(); break;
+    case 'labels': db.settings.labels = b.dataset.val === '1'; save(); renderData(); drawData(); break;
+    case 'xgpx': exportGPX(db.trails, db.stops, db.areas, 'Trail Log'); break;
+    case 'xgeo': exportGeo(); break;
+    case 'xbak': saveFile(`trail-log-backup-${stamp()}.json`, JSON.stringify({ app: 'trail-log', v: 1, exported: new Date().toISOString(), trails: db.trails, stops: db.stops, areas: db.areas }), 'application/json'); break;
+    case 'import': $('#importFile').click(); break;
+    case 'offline': saveOffline(); break;
+    case 'clrtiles': clearTiles(); break;
+  }
+});
+document.addEventListener('change', e => { if (e.target.id === 'importFile' && e.target.files[0]) { importFile(e.target.files[0]); e.target.value = ''; } });
+
+/* ---------- export / import ---------- */
+const stamp = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const xml = s => esc(s).replace(/&#39;/g, '&apos;');
+const fileName = s => (s.replace(/[^\w\- ]+/g, '').trim() || 'trail-log').replace(/\s+/g, '-');
+async function saveFile(name, text, type) {
+  const blob = new Blob([text], { type });
+  try { const file = new File([blob], name, { type }); if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; } }
+  catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 3000);
+}
+function exportGPX(trails, stops, areas, title) {
+  const iso = t => new Date(t).toISOString();
+  let g = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Trail Log" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${xml(title)}</name><time>${iso(Date.now())}</time></metadata>\n`;
+  for (const s of stops) g += `<wpt lat="${s.lat}" lon="${s.lon}">${s.alt != null ? `<ele>${s.alt}</ele>` : ''}<time>${iso(s.t)}</time><name>${xml(s.name)}</name>${s.notes ? `<desc>${xml(s.notes)}</desc>` : ''}<type>${xml((CATS[s.cat] || CATS.other)[0])}</type></wpt>\n`;
+  for (const t of trails) {
+    g += `<trk><name>${xml(t.name)}</name>${t.notes ? `<desc>${xml(t.notes)}</desc>` : ''}<type>trail</type>`;
+    let open = false;
+    for (const p of t.pts) { if (!open || p[4]) { if (open) g += '</trkseg>'; g += '<trkseg>'; open = true; } g += `<trkpt lat="${p[0]}" lon="${p[1]}">${p[2] != null ? `<ele>${p[2]}</ele>` : ''}<time>${iso(t.start + p[3] * 1000)}</time></trkpt>`; }
+    if (open) g += '</trkseg>'; g += '</trk>\n';
+  }
+  for (const a of areas) g += `<trk><name>${xml(a.name)}</name>${a.notes ? `<desc>${xml(a.notes)}</desc>` : ''}<type>area</type><trkseg>${a.ring.concat([a.ring[0]]).map(p => `<trkpt lat="${p[0]}" lon="${p[1]}"></trkpt>`).join('')}</trkseg></trk>\n`;
+  g += '</gpx>\n';
+  saveFile(fileName(title) + '.gpx', g, 'application/gpx+xml');
+}
+function exportGeo() {
+  const f = [];
+  db.trails.forEach(t => { const segs = segsOf(t.pts).map(s => s.map(p => [p[1], p[0]])); f.push({ type: 'Feature', properties: { kind: 'trail', name: t.name, color: t.color, notes: t.notes, date: new Date(t.start).toISOString(), length_m: Math.round(st(t).d) }, geometry: segs.length === 1 ? { type: 'LineString', coordinates: segs[0] } : { type: 'MultiLineString', coordinates: segs } }); });
+  db.stops.forEach(s => f.push({ type: 'Feature', properties: { kind: 'stop', name: s.name, type: (CATS[s.cat] || CATS.other)[0], notes: s.notes, elevation_m: s.alt }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } }));
+  db.areas.forEach(a => f.push({ type: 'Feature', properties: { kind: 'area', name: a.name, color: a.color, notes: a.notes, acres: +(areaM2(a.ring) / 4046.856).toFixed(2) }, geometry: { type: 'Polygon', coordinates: [a.ring.concat([a.ring[0]]).map(p => [p[1], p[0]])] } }));
+  saveFile(`trail-log-${stamp()}.geojson`, JSON.stringify({ type: 'FeatureCollection', features: f }), 'application/geo+json');
+}
+async function importFile(file) {
+  const text = await file.text(); let nt = 0, ns = 0, na = 0;
+  const has = (arr, id) => arr.some(x => x.id === id);
+  try {
+    if (/^\s*[{[]/.test(text)) {
+      const j = JSON.parse(text);
+      if (j.app !== 'trail-log') throw new Error('Not a Trail Log backup');
+      (j.trails || []).forEach(t => { if (t && t.id && Array.isArray(t.pts) && !has(db.trails, t.id)) { t.color = hexOk(t.color) ? t.color : '#ff6a13'; t.name = String(t.name || 'Trail'); db.trails.push(t); nt++; } });
+      (j.stops || []).forEach(s => { if (s && s.id && isFinite(s.lat) && !has(db.stops, s.id)) { s.cat = CATS[s.cat] ? s.cat : 'other'; s.name = String(s.name || 'Stop'); db.stops.push(s); ns++; } });
+      (j.areas || []).forEach(a => { if (a && a.id && Array.isArray(a.ring) && !has(db.areas, a.id)) { a.color = hexOk(a.color) ? a.color : '#ff6a13'; a.name = String(a.name || 'Area'); db.areas.push(a); na++; } });
+    } else {
+      const doc = new DOMParser().parseFromString(text, 'application/xml');
+      if (doc.querySelector('parsererror')) throw new Error('Could not read that file');
+      const kid = (el, n) => { const c = [...el.children].find(x => x.localName === n); return c ? c.textContent.trim() : ''; };
+      const catOf = ty => (Object.entries(CATS).find(([, v]) => v[0].toLowerCase() === ty.toLowerCase()) || ['stop'])[0];
+      [...doc.getElementsByTagNameNS('*', 'wpt')].forEach(w => { const lat = +w.getAttribute('lat'), lon = +w.getAttribute('lon'); if (!isFinite(lat) || !isFinite(lon)) return; const e = parseFloat(kid(w, 'ele')); db.stops.push({ id: uid(), name: kid(w, 'name') || 'Stop', cat: catOf(kid(w, 'type')), notes: kid(w, 'desc') || kid(w, 'cmt'), lat, lon, alt: isFinite(e) ? e : null, t: Date.parse(kid(w, 'time')) || Date.now() }); ns++; });
+      [...doc.getElementsByTagNameNS('*', 'trk'), ...doc.getElementsByTagNameNS('*', 'rte')].forEach((tr, i) => {
+        const name = kid(tr, 'name') || 'Imported ' + (i + 1), isArea = kid(tr, 'type') === 'area';
+        const segs = tr.localName === 'rte' ? [tr] : [...tr.children].filter(x => x.localName === 'trkseg');
+        const raw = []; segs.forEach((sg, si) => [...sg.children].filter(x => x.localName === 'trkpt' || x.localName === 'rtept').forEach((p, pi) => { const e = parseFloat(kid(p, 'ele')); raw.push([+p.getAttribute('lat'), +p.getAttribute('lon'), isFinite(e) ? e : null, Date.parse(kid(p, 'time')) || 0, si && !pi ? 1 : 0]); }));
+        const good = raw.filter(p => isFinite(p[0]) && isFinite(p[1])); if (good.length < 2) return;
+        if (isArea) { const ring = good.map(p => [p[0], p[1]]); if (dist(ring[0], ring[ring.length - 1]) < 1) ring.pop(); db.areas.push({ id: uid(), name, color: COLORS[db.areas.length % COLORS.length][1], notes: kid(tr, 'desc'), ring, t: Date.now() }); na++; return; }
+        const t0 = good.find(p => p[3])?.[3] || Date.now();
+        const pts = good.map(p => [+p[0].toFixed(6), +p[1].toFixed(6), p[2] != null ? Math.round(p[2] * 10) / 10 : null, p[3] ? Math.round((p[3] - t0) / 1000) : 0, p[4]]);
+        db.trails.push({ id: uid(), name, color: COLORS[db.trails.length % COLORS.length][1], notes: kid(tr, 'desc'), start: t0, dur: Math.max(0, pts[pts.length - 1][3]), pts }); nt++;
+      });
+    }
+    await save(); drawData(); renderAll(); renderData();
+    toast(`Imported ${nt} trails, ${ns} stops, ${na} areas`, 3500);
+  } catch (e) { toast(e.message || 'Import failed', 4000); }
+}
+
+/* ---------- offline tiles ---------- */
+const lon2x = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z);
+const lat2y = (lat, z) => { const r = rad(lat); return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z); };
+let offBusy = false;
+async function saveOffline() {
+  if (offBusy) return;
+  if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) { toast('Offline maps need the app opened from its web address (https), then reloaded once.', 4500); return; }
+  const keys = curLayer === 'sat' ? ['topo', 'hybrid'] : [curLayer];
+  const b = map.getBounds(), z0 = Math.max(10, Math.min(16, map.getZoom() - 4)), urls = [];
+  for (const k of keys) for (let z = z0; z <= 16; z++) {
+    const x1 = lon2x(b.getWest(), z), x2 = lon2x(b.getEast(), z), y1 = lat2y(b.getNorth(), z), y2 = lat2y(b.getSouth(), z);
+    for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) urls.push(LAYERS[k]._url.replace('{z}', z).replace('{y}', y).replace('{x}', x));
+  }
+  if (urls.length > 4000) { toast(`That's ${urls.length.toLocaleString()} map tiles — zoom in closer to your property first.`, 4500); return; }
+  offBusy = true; const bar = $('#offBar'), info = $('#offInfo'); let done = 0, fail = 0;
+  if (bar) bar.hidden = false;
+  const step = () => { const p = Math.round(done / urls.length * 100); const i = $('#offBar i'); if (i) i.style.width = p + '%'; const inf = $('#offInfo'); if (inf) inf.textContent = `Saving ${done.toLocaleString()} of ${urls.length.toLocaleString()} tiles…`; };
+  const q = urls.slice();
+  await Promise.all(Array.from({ length: 6 }, async () => { while (q.length) { const u = q.shift(); try { await fetch(u, { mode: 'no-cors' }); } catch (e) { fail++; } done++; if (done % 10 === 0) step(); } }));
+  offBusy = false; step();
+  const inf = $('#offInfo'); if (inf) inf.textContent = fail ? `Saved ${done - fail} tiles; ${fail} failed (check signal and try again).` : `Saved ${done.toLocaleString()} tiles for this view (${keys.map(k => k === 'topo' ? 'Topo' : 'Hybrid').join(' + ')}).`;
+  tileInfo(true);
+}
+async function tileInfo(keep) { try { const c = await caches.open('tiles'); const n = (await c.keys()).length; const inf = $('#offInfo'); if (inf && !keep && !offBusy) inf.textContent = n ? `${n.toLocaleString()} map tiles saved on this phone.` : 'No map tiles saved yet.'; } catch (e) {} }
+async function clearTiles() { try { await caches.delete('tiles'); toast('Saved map tiles cleared'); tileInfo(); } catch (e) { toast('Nothing to clear'); } }
+
+/* ---------- start up ---------- */
+(async () => {
+  await kv.open();
+  const saved = await kv.get('db');
+  if (saved && saved.trails) { db = saved; db.settings = Object.assign({ units: 'imperial', minAcc: 25, labels: true, layer: 'topo' }, saved.settings || {}); }
+  setLayer(db.settings.layer);
+  const r = await kv.get('rec');
+  if (r && Array.isArray(r.pts)) {
+    rec = r;
+    if (!rec.paused) { rec.acc += Math.max(0, (rec.lastT || rec.runStart) - rec.runStart); rec.paused = true; }
+    toast('Unfinished recording restored — tap Resume to continue', 4500);
+  }
+  drawData(); drawRec(); renderAll(); recUI();
+  const b = allBounds(); if (b.isValid()) map.fitBounds(b, { padding: [40, 40], maxZoom: 17 });
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  try { if (navigator.permissions) { const p = await navigator.permissions.query({ name: 'geolocation' }); if (p.state === 'granted') startGPS(); } } catch (e) {}
+})();
+window.__tl = { get db() { return db; }, get rec() { return rec; }, map };
+}
+</script>
+</body>
+</html>
